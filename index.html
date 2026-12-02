@@ -10,7 +10,7 @@
 <body>
   <div id="app" class="app-shell">
 
-    <!-- ==================== 1. Switch v2.0 亮色大厅 (#screen-lobby) ==================== -->
+    <!-- ==================== 1. Switch v3.0 亮色大厅 (#screen-lobby) ==================== -->
     <section id="screen-lobby" class="screen active" aria-label="小鱼岛守卫战大厅">
       <header class="lobby-topbar">
         <div class="brand-group">
@@ -18,7 +18,7 @@
             <img src="assets/sprites/hero/avatar.png" alt="小鱼头像" class="brand-avatar">
           </div>
           <div class="brand-titles">
-            <div class="brand-pill">WORD KNIGHT · v2.0 肉鸽进化</div>
+            <div class="brand-pill">WORD KNIGHT · v3.0 活水进化</div>
             <h1 class="brand-title">小鱼岛守卫战</h1>
           </div>
         </div>
@@ -77,6 +77,9 @@
             <div class="hero-portrait-wrap">
               <div class="hero-halo" aria-hidden="true"></div>
               <img src="assets/sprites/hero/portrait.png" alt="小鱼彩墨勇者立绘" class="hero-portrait">
+              <div id="hero-weapon-badge" class="hero-weapon-badge" title="当前出战武器">
+                <img id="hero-weapon-thumb" src="assets/sprites/weapons/wpn-1.png" alt="彩墨连发枪" class="hero-weapon-thumb">
+              </div>
               <div id="hero-loadout-pill" class="hero-loadout-pill">
                 <span id="hero-loadout-txt">🏝️ 经典守岛 × 🔫 彩墨连发枪</span>
               </div>
@@ -208,57 +211,65 @@
             <span id="hud-blitz-score-pill" class="res-pill res-blitz hidden" title="极速突袭积分">🏆 积分: <strong id="hud-blitz-score">0</strong></span>
             <span id="hud-combo-pill" class="res-pill res-combo hidden">🔥 <strong id="hud-combo">0</strong>连击</span>
           </div>
+          <div class="hud-combat-row">
+            <span id="hud-ammo-pill" class="res-pill res-ammo" title="当前武器弹匣（找对词瞬间满弹）">💧 18/18</span>
+            <span id="hud-tower-energy-pill" class="res-pill res-energy" title="炮塔词能（找对词充能，低于30%橙红警示）">⚡ 词能 100%</span>
+          </div>
         </div>
 
-        <!-- 中卡：白天/极速悬赏词 / 夜晚波次、单词宝箱与 Boss -->
+        <!-- 中卡：白天/极速悬赏词 / 夜晚波次、单词宝箱与 Boss + 活水进度 -->
         <div id="hud-center-card" class="hud-card hud-center-card">
-          <!-- 白天 & 极速突袭悬赏词面板 -->
-          <div id="hud-bounty-panel" class="bounty-panel">
-            <div class="bounty-main-row">
-              <div class="bounty-word-info">
-                <span class="bounty-prefix">找：</span>
-                <strong id="bounty-zh" class="bounty-zh">准备中</strong>
-                <span id="bounty-emoji" class="bounty-emoji" aria-hidden="true">✨</span>
-                <span id="bounty-phonetic" class="bounty-phonetic"></span>
+          <div class="hud-center-main">
+            <!-- 白天 & 极速突袭悬赏词面板 -->
+            <div id="hud-bounty-panel" class="bounty-panel">
+              <div class="bounty-main-row">
+                <div class="bounty-word-info">
+                  <span class="bounty-prefix">找：</span>
+                  <strong id="bounty-zh" class="bounty-zh">准备中</strong>
+                  <span id="bounty-emoji" class="bounty-emoji" aria-hidden="true">✨</span>
+                  <span id="bounty-phonetic" class="bounty-phonetic"></span>
+                </div>
+                <div class="bounty-actions">
+                  <span id="bounty-combo-tag" class="bounty-combo-tag hidden">🔥 0</span>
+                  <button id="btn-speak-word" class="speak-btn" type="button" aria-label="听当前单词发音">
+                    <span class="speak-ico" aria-hidden="true">🔊</span>
+                    <span class="speak-label">听发音</span>
+                    <kbd class="kbd-cap">R</kbd>
+                  </button>
+                </div>
               </div>
-              <div class="bounty-actions">
-                <span id="bounty-combo-tag" class="bounty-combo-tag hidden">🔥 0</span>
-                <button id="btn-speak-word" class="speak-btn" type="button" aria-label="听当前单词发音">
-                  <span class="speak-ico" aria-hidden="true">🔊</span>
-                  <span class="speak-label">听发音</span>
-                  <kbd class="kbd-cap">R</kbd>
-                </button>
+              <!-- 打错词温柔提示条 -->
+              <div id="wrong-feedback-banner" class="wrong-feedback-banner hidden" role="status">
+                <span class="wrong-fb-ico" aria-hidden="true">💡</span>
+                <span id="wrong-feedback-text" class="wrong-fb-text"></span>
               </div>
             </div>
-            <!-- 打错词温柔提示条 -->
-            <div id="wrong-feedback-banner" class="wrong-feedback-banner hidden" role="status">
-              <span class="wrong-fb-ico" aria-hidden="true">💡</span>
-              <span id="wrong-feedback-text" class="wrong-fb-text"></span>
+
+            <!-- 夜晚波次、单词金宝箱与 Boss 战况面板 -->
+            <div id="hud-night-panel" class="night-panel hidden">
+              <div class="night-wave-row">
+                <span id="night-wave-title" class="night-wave-title">🌙 夜晚怪潮守卫中</span>
+                <span class="night-enemy-badge">剩余敌怪：<strong id="hud-enemies-left">0</strong></span>
+              </div>
+              <div id="night-crate-banner" class="night-crate-banner hidden">
+                <button id="btn-night-crate-speak" class="night-crate-btn" type="button" aria-label="听夜间宝箱单词发音">
+                  <span>🎁 抢单词宝箱：找 <strong id="night-crate-zh"></strong></span>
+                  <span class="crate-speak-tag">🔊 听发音</span>
+                </button>
+              </div>
+              <div id="boss-hp-wrap" class="boss-hp-wrap hidden">
+                <div class="boss-hp-head">
+                  <span class="boss-name">👑 墨水大魔王</span>
+                  <span id="boss-hp-txt" class="boss-hp-txt">760 / 760</span>
+                </div>
+                <div class="boss-bar-track">
+                  <div id="boss-hp-bar" class="boss-bar-fill" style="width: 100%"></div>
+                </div>
+              </div>
             </div>
           </div>
 
-          <!-- 夜晚波次、单词金宝箱与 Boss 战况面板 -->
-          <div id="hud-night-panel" class="night-panel hidden">
-            <div class="night-wave-row">
-              <span id="night-wave-title" class="night-wave-title">🌙 夜晚怪潮守卫中</span>
-              <span class="night-enemy-badge">剩余敌怪：<strong id="hud-enemies-left">0</strong></span>
-            </div>
-            <div id="night-crate-banner" class="night-crate-banner hidden">
-              <button id="btn-night-crate-speak" class="night-crate-btn" type="button" aria-label="听夜间宝箱单词发音">
-                <span>🎁 抢单词宝箱：找 <strong id="night-crate-zh"></strong></span>
-                <span class="crate-speak-tag">🔊 听发音</span>
-              </button>
-            </div>
-            <div id="boss-hp-wrap" class="boss-hp-wrap hidden">
-              <div class="boss-hp-head">
-                <span class="boss-name">👑 墨水大魔王</span>
-                <span id="boss-hp-txt" class="boss-hp-txt">760 / 760</span>
-              </div>
-              <div class="boss-bar-track">
-                <div id="boss-hp-bar" class="boss-bar-fill" style="width: 100%"></div>
-              </div>
-            </div>
-          </div>
+          <div id="hud-word-progress" class="word-progress-badge" title="活水词库进度：单单元全词连对2轮自动解锁下一单元">📚 全册活水</div>
         </div>
 
         <!-- 右卡：音效 / BGM / 护眼计时 / 返回大厅 -->

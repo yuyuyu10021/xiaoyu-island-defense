@@ -99,10 +99,10 @@ button:focus-visible {
 }
 
 .switch-card {
-  background: var(--cream);
-  border: var(--border-w) solid var(--ink);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-md);
+  background: linear-gradient(180deg, #FFFFFF 0%, #FFFDF7 100%);
+  border: 2px solid rgba(30, 41, 59, 0.78);
+  border-radius: 20px;
+  box-shadow: 0 4px 0 rgba(30, 41, 59, 0.16), 0 12px 28px rgba(14, 116, 144, 0.08);
 }
 
 .switch-btn {
@@ -163,9 +163,11 @@ kbd.kbd-cap {
 /* ==================== 1. 大厅顶栏 ==================== */
 #screen-lobby {
   background:
-    radial-gradient(circle at 8% 12%, rgba(56, 189, 248, 0.35) 0%, transparent 38%),
-    radial-gradient(circle at 92% 85%, rgba(255, 195, 18, 0.28) 0%, transparent 40%),
-    linear-gradient(180deg, #E0F2FE 0%, #FFFDF7 100%);
+    radial-gradient(ellipse 46% 26% at 16% 17%, rgba(255, 255, 255, 0.88) 0%, rgba(255, 255, 255, 0) 72%),
+    radial-gradient(ellipse 40% 24% at 84% 21%, rgba(255, 251, 235, 0.84) 0%, rgba(255, 251, 235, 0) 72%),
+    radial-gradient(circle at 8% 12%, rgba(56, 189, 248, 0.34) 0%, transparent 40%),
+    radial-gradient(circle at 92% 85%, rgba(255, 195, 18, 0.28) 0%, transparent 42%),
+    linear-gradient(180deg, #DDF2FF 0%, #F4FBFF 46%, #FFFDF7 100%);
 }
 
 .lobby-topbar {
@@ -175,9 +177,9 @@ kbd.kbd-cap {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 20px;
-  background: var(--sky);
-  border-bottom: 3px solid var(--ink);
-  box-shadow: 0 3px 0 rgba(30, 41, 59, 0.14);
+  background: linear-gradient(180deg, #67D3FF 0%, #38BDF8 100%);
+  border-bottom: 2.5px solid rgba(30, 41, 59, 0.82);
+  box-shadow: 0 4px 16px rgba(14, 165, 233, 0.22);
 }
 
 .brand-group {
@@ -370,9 +372,10 @@ kbd.kbd-cap {
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius-md);
-  background: radial-gradient(circle at 50% 62%, #BAE6FD 0%, #E0F2FE 55%, #FFFDF7 100%);
-  border: var(--border-w) solid var(--ink);
+  border-radius: 16px;
+  background: radial-gradient(circle at 50% 60%, #BAE6FD 0%, #E0F2FE 56%, #FFFDF7 100%);
+  border: 2px solid rgba(30, 41, 59, 0.72);
+  box-shadow: inset 0 2px 8px rgba(255, 255, 255, 0.75);
   overflow: hidden;
   padding-bottom: 24px;
 }
@@ -395,6 +398,30 @@ kbd.kbd-cap {
   filter: drop-shadow(0 6px 0 rgba(30, 41, 59, 0.16));
 }
 
+.hero-weapon-badge {
+  position: absolute;
+  right: 10px;
+  bottom: 34px;
+  z-index: 3;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #FFFFFF 0%, #FFF7ED 100%);
+  border: 2px solid rgba(30, 41, 59, 0.82);
+  box-shadow: 0 3px 0 rgba(30, 41, 59, 0.2), 0 6px 14px rgba(15, 23, 42, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px;
+}
+
+.hero-weapon-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 1px 2px rgba(30, 41, 59, 0.18));
+}
+
 .hero-loadout-pill {
   position: absolute;
   bottom: 7px;
@@ -405,8 +432,8 @@ kbd.kbd-cap {
   padding: 3px 10px;
   border-radius: var(--radius-pill);
   background: rgba(255, 253, 247, 0.94);
-  border: 1.5px solid var(--ink);
-  box-shadow: 0 2px 0 var(--ink);
+  border: 1.5px solid rgba(30, 41, 59, 0.78);
+  box-shadow: 0 2px 0 rgba(30, 41, 59, 0.18);
   font-size: 11.5px;
   font-weight: 900;
   color: var(--ink);
@@ -517,40 +544,66 @@ kbd.kbd-cap {
 .mode-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 7px;
+  gap: 8px;
 }
 
 .mode-card {
   position: relative;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 3px;
-  padding: 7px 9px;
-  border-radius: var(--radius-md);
-  border: var(--border-w) solid var(--ink);
-  background: #FFFFFF;
-  box-shadow: 0 3px 0 var(--ink);
+  gap: 4px;
+  padding: 11px 9px 8px;
+  border-radius: 15px;
+  border: 2px solid rgba(30, 41, 59, 0.72);
+  background: linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%);
+  box-shadow: 0 3px 0 rgba(30, 41, 59, 0.16), 0 4px 12px rgba(15, 23, 42, 0.05);
   text-align: left;
-  transition: transform 0.08s ease, box-shadow 0.08s ease, background 0.12s ease;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, background 0.12s ease, border-color 0.12s ease;
+}
+
+.mode-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 5px;
+  background: #38BDF8;
+}
+
+.mode-card[data-mode-id="classic"]::before {
+  background: linear-gradient(90deg, #38BDF8 0%, #0EA5E9 100%);
+}
+
+.mode-card[data-mode-id="endless"]::before {
+  background: linear-gradient(90deg, #FB923C 0%, #F97316 100%);
+}
+
+.mode-card[data-mode-id="blitz"]::before {
+  background: linear-gradient(90deg, #A3E635 0%, #84CC16 100%);
 }
 
 .mode-card:active {
   transform: translateY(2px);
-  box-shadow: 0 1px 0 var(--ink);
+  box-shadow: 0 1px 0 rgba(30, 41, 59, 0.2);
 }
 
 .mode-card.active {
+  border-color: var(--ink);
   background: linear-gradient(180deg, #E0F2FE 0%, #BAE6FD 100%);
-  box-shadow: 0 4px 0 var(--ink);
+  box-shadow: 0 4px 0 var(--ink), 0 8px 18px rgba(56, 189, 248, 0.22);
 }
 
 .mode-card[data-mode-id="endless"].active {
   background: linear-gradient(180deg, #FFEDD5 0%, #FED7AA 100%);
+  box-shadow: 0 4px 0 var(--ink), 0 8px 18px rgba(249, 115, 22, 0.2);
 }
 
 .mode-card[data-mode-id="blitz"].active {
   background: linear-gradient(180deg, #ECFCCB 0%, #D9F99D 100%);
+  box-shadow: 0 4px 0 var(--ink), 0 8px 18px rgba(132, 204, 22, 0.22);
 }
 
 .mode-head {
@@ -571,7 +624,7 @@ kbd.kbd-cap {
 .mode-record-badge {
   padding: 1px 6px;
   border-radius: var(--radius-pill);
-  border: 1.5px solid var(--ink);
+  border: 1.5px solid rgba(30, 41, 59, 0.72);
   background: var(--cream);
   font-size: 10px;
   font-weight: 800;
@@ -581,6 +634,7 @@ kbd.kbd-cap {
 
 .mode-card.active .mode-record-badge {
   background: var(--gold);
+  border-color: var(--ink);
 }
 
 .mode-desc {
@@ -590,62 +644,83 @@ kbd.kbd-cap {
   line-height: 1.25;
 }
 
-/* 初始武器选择器（4武器） */
+/* 初始武器选择器（4武器 · 真实手绘精灵图） */
 .weapon-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 7px;
+  gap: 8px;
 }
 
 .weapon-card {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 3px;
+  gap: 5px;
   padding: 7px 8px;
-  border-radius: var(--radius-md);
-  border: var(--border-w) solid var(--ink);
-  background: #FFFFFF;
-  box-shadow: 0 3px 0 var(--ink);
+  border-radius: 15px;
+  border: 2px solid rgba(30, 41, 59, 0.72);
+  background: linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%);
+  box-shadow: 0 3px 0 rgba(30, 41, 59, 0.16), 0 4px 12px rgba(15, 23, 42, 0.05);
   text-align: left;
-  transition: transform 0.08s ease, box-shadow 0.08s ease, background 0.12s ease;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, background 0.12s ease, border-color 0.12s ease;
 }
 
 .weapon-card:active {
   transform: translateY(2px);
-  box-shadow: 0 1px 0 var(--ink);
+  box-shadow: 0 1px 0 rgba(30, 41, 59, 0.2);
 }
 
 .weapon-card.active {
+  border-color: var(--ink);
   background: linear-gradient(180deg, #FEF9C3 0%, #FDE047 100%);
-  box-shadow: 0 4px 0 var(--ink);
+  box-shadow: 0 4px 0 var(--ink), 0 8px 16px rgba(250, 204, 21, 0.25);
 }
 
 .weapon-head {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 
-.weapon-ico {
-  font-size: 15px;
-  line-height: 1;
+.weapon-thumb {
+  width: 42px;
+  height: 42px;
+  object-fit: contain;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: rgba(240, 249, 255, 0.9);
+  border: 1.5px solid rgba(30, 41, 59, 0.2);
+  padding: 2px;
+  filter: drop-shadow(0 2px 2px rgba(30, 41, 59, 0.14));
+}
+
+.weapon-card.active .weapon-thumb {
+  background: rgba(255, 253, 247, 0.96);
+  border-color: rgba(30, 41, 59, 0.55);
 }
 
 .weapon-name {
   font-size: 12px;
   font-weight: 900;
   color: var(--ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.2;
+  min-width: 0;
+}
+
+.weapon-badges {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
 }
 
 .weapon-tag {
   padding: 1px 6px;
   border-radius: var(--radius-pill);
-  border: 1.5px solid var(--ink);
+  border: 1.5px solid rgba(30, 41, 59, 0.65);
   background: var(--sky-soft);
   font-size: 10px;
   font-weight: 800;
@@ -653,8 +728,22 @@ kbd.kbd-cap {
   white-space: nowrap;
 }
 
-.weapon-card.active .weapon-tag {
+.weapon-mag {
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid rgba(2, 132, 199, 0.45);
+  background: #F0F9FF;
+  font-size: 10px;
+  font-weight: 900;
+  color: #0369A1;
+  white-space: nowrap;
+}
+
+.weapon-card.active .weapon-tag,
+.weapon-card.active .weapon-mag {
   background: var(--cream);
+  border-color: var(--ink);
+  color: var(--ink);
 }
 
 /* 学科包网格 */
@@ -670,19 +759,20 @@ kbd.kbd-cap {
   align-items: flex-start;
   gap: 2px;
   padding: 6px 8px;
-  border-radius: var(--radius-md);
-  border: var(--border-w) solid var(--ink);
-  background: #F8FAFC;
-  box-shadow: 0 2.5px 0 var(--ink);
+  border-radius: 14px;
+  border: 2px solid rgba(30, 41, 59, 0.65);
+  background: linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%);
+  box-shadow: 0 2.5px 0 rgba(30, 41, 59, 0.14);
   text-align: left;
-  transition: transform 0.08s ease, box-shadow 0.08s ease;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, border-color 0.12s ease;
 }
 
 .subject-card.is-ready {
-  background: #E0F2FE;
+  background: linear-gradient(180deg, #F0F9FF 0%, #E0F2FE 100%);
 }
 
 .subject-card.active {
+  border-color: var(--ink);
   background: linear-gradient(180deg, #7DD3FC 0%, var(--sky) 100%);
   box-shadow: 0 4px 0 var(--ink);
 }
@@ -691,6 +781,7 @@ kbd.kbd-cap {
   opacity: 0.72;
   background: #F1F5F9;
   border-style: dashed;
+  border-color: #94A3B8;
   box-shadow: none;
 }
 
@@ -755,22 +846,24 @@ kbd.kbd-cap {
   align-items: center;
   gap: 4px;
   padding: 4px 8px;
-  border-radius: var(--radius-sm);
-  border: var(--border-w) solid var(--ink);
-  background: var(--cream);
-  box-shadow: 0 2px 0 var(--ink);
+  border-radius: 11px;
+  border: 1.8px solid rgba(30, 41, 59, 0.7);
+  background: linear-gradient(180deg, #FFFFFF 0%, var(--cream) 100%);
+  box-shadow: 0 2px 0 rgba(30, 41, 59, 0.16);
   font-size: 11.5px;
   font-weight: 800;
-  transition: transform 0.08s ease, background 0.12s ease;
+  transition: transform 0.08s ease, background 0.12s ease, border-color 0.12s ease;
 }
 
 .unit-chip:active {
   transform: translateY(2px);
-  box-shadow: 0 1px 0 var(--ink);
+  box-shadow: 0 1px 0 rgba(30, 41, 59, 0.2);
 }
 
 .unit-chip.active {
-  background: var(--gold);
+  border-color: var(--ink);
+  background: linear-gradient(180deg, #FDE047 0%, var(--gold) 100%);
+  box-shadow: 0 2.5px 0 var(--ink);
 }
 
 .unit-chip-sub {
@@ -783,7 +876,7 @@ kbd.kbd-cap {
 .difficulty-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 7px;
+  gap: 8px;
 }
 
 .diff-card {
@@ -792,22 +885,23 @@ kbd.kbd-cap {
   align-items: flex-start;
   gap: 3px;
   padding: 7px 9px;
-  border-radius: var(--radius-md);
-  border: var(--border-w) solid var(--ink);
-  background: #FFFFFF;
-  box-shadow: 0 3px 0 var(--ink);
+  border-radius: 14px;
+  border: 2px solid rgba(30, 41, 59, 0.72);
+  background: linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%);
+  box-shadow: 0 3px 0 rgba(30, 41, 59, 0.16), 0 4px 12px rgba(15, 23, 42, 0.05);
   text-align: left;
-  transition: transform 0.08s ease, background 0.12s ease;
+  transition: transform 0.08s ease, background 0.12s ease, border-color 0.12s ease;
 }
 
 .diff-card:active {
   transform: translateY(2px);
-  box-shadow: 0 1px 0 var(--ink);
+  box-shadow: 0 1px 0 rgba(30, 41, 59, 0.2);
 }
 
 .diff-card.active {
-  background: #ECFCCB;
-  box-shadow: 0 4px 0 var(--ink);
+  border-color: var(--ink);
+  background: linear-gradient(180deg, #F7FEE7 0%, #ECFCCB 100%);
+  box-shadow: 0 4px 0 var(--ink), 0 6px 14px rgba(132, 204, 22, 0.18);
 }
 
 .diff-head {
@@ -903,10 +997,12 @@ kbd.kbd-cap {
 
 .hud-card {
   pointer-events: auto;
-  background: rgba(255, 253, 247, 0.94);
-  border: var(--border-w) solid var(--ink);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-sm);
+  background: rgba(255, 253, 247, 0.90);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1.8px solid rgba(30, 41, 59, 0.72);
+  border-radius: 16px;
+  box-shadow: 0 3px 0 rgba(30, 41, 59, 0.15), 0 8px 20px rgba(15, 23, 42, 0.08);
   padding: 7px 10px;
   min-width: 0;
 }
@@ -914,8 +1010,8 @@ kbd.kbd-cap {
 .hud-left-card {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  flex: 0 1 285px;
+  gap: 4px;
+  flex: 0 1 296px;
 }
 
 .hud-phase-row {
@@ -1026,10 +1122,11 @@ kbd.kbd-cap {
   white-space: nowrap;
 }
 
-.hud-res-row {
+.hud-res-row,
+.hud-combat-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: wrap;
 }
 
@@ -1040,9 +1137,10 @@ kbd.kbd-cap {
   padding: 2px 8px;
   border-radius: var(--radius-pill);
   background: #FEF3C7;
-  border: 1.5px solid var(--ink);
-  font-size: 12px;
+  border: 1.5px solid rgba(30, 41, 59, 0.72);
+  font-size: 11.5px;
   font-weight: 800;
+  white-space: nowrap;
 }
 
 .res-crystal {
@@ -1059,11 +1157,73 @@ kbd.kbd-cap {
   color: var(--lime-deep);
 }
 
-/* 中卡：悬赏词 / 夜晚战况 */
+.res-ammo {
+  background: #E0F2FE;
+  color: #0369A1;
+}
+
+.res-ammo.is-reloading {
+  background: #FFEDD5;
+  color: #C2410C;
+  border-color: #EA580C;
+  animation: hud-pulse 0.58s ease-in-out infinite alternate;
+}
+
+.res-ammo.is-unlimited {
+  background: linear-gradient(180deg, #FEF08A 0%, #FDE047 100%);
+  color: #854D0E;
+  border-color: #CA8A04;
+}
+
+.res-energy {
+  background: #ECFCCB;
+  color: #3F6212;
+}
+
+.res-energy.is-low {
+  background: #FFE4E6;
+  color: #BE123C;
+  border-color: #E11D48;
+  animation: hud-pulse 0.7s ease-in-out infinite alternate;
+}
+
+@keyframes hud-pulse {
+  from { transform: scale(1); }
+  to { transform: scale(1.04); }
+}
+
+/* 中卡：悬赏词 / 夜晚战况 + 活水词库进度 */
 .hud-center-card {
-  flex: 1 1 360px;
-  max-width: 520px;
-  background: rgba(255, 253, 247, 0.96);
+  flex: 1 1 380px;
+  max-width: 620px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hud-center-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.word-progress-badge {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(180deg, #F0F9FF 0%, #E0F2FE 100%);
+  border: 1.5px solid rgba(30, 41, 59, 0.72);
+  box-shadow: 0 2px 0 rgba(30, 41, 59, 0.14);
+  font-size: 11.5px;
+  font-weight: 900;
+  color: #0369A1;
+  white-space: nowrap;
+}
+
+.word-progress-badge.has-rehearsal {
+  background: linear-gradient(180deg, #FFF7ED 0%, #FFEDD5 100%);
+  color: #C2410C;
+  border-color: #EA580C;
 }
 
 .bounty-panel {
@@ -2108,11 +2268,23 @@ kbd.kbd-cap {
   }
 
   .hud-left-card {
-    flex: 0 1 255px;
+    flex: 0 1 268px;
+  }
+
+  .hud-center-card {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .hero-weapon-badge {
+    width: 42px;
+    height: 42px;
+    right: 8px;
+    bottom: 30px;
   }
 
   .hud-perks-strip {
-    top: 104px;
+    top: 134px;
     bottom: auto;
     left: 8px;
     max-width: 240px;
@@ -2178,6 +2350,14 @@ kbd.kbd-cap {
 
   .hero-portrait {
     max-height: 140px;
+  }
+
+  .hero-weapon-badge {
+    width: 38px;
+    height: 38px;
+    right: 8px;
+    bottom: 28px;
+    padding: 4px;
   }
 
   .controls-guide {
@@ -2257,6 +2437,18 @@ kbd.kbd-cap {
     grid-area: center;
     max-width: 100%;
     padding: 6px 9px;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .word-progress-badge {
+    font-size: 10.5px;
+    padding: 2px 8px;
+  }
+
+  .res-pill {
+    font-size: 10.5px;
+    padding: 2px 6px;
   }
 
   .bounty-zh {
@@ -2280,7 +2472,7 @@ kbd.kbd-cap {
   }
 
   .play-toast {
-    top: 158px;
+    top: 176px;
     font-size: 12px;
   }
 
@@ -2375,6 +2567,14 @@ kbd.kbd-cap {
     max-height: 96px;
   }
 
+  .hero-weapon-badge {
+    width: 36px;
+    height: 36px;
+    right: 7px;
+    bottom: 26px;
+    padding: 4px;
+  }
+
   .controls-guide {
     display: none;
   }
@@ -2423,13 +2623,25 @@ kbd.kbd-cap {
   }
 
   .hud-left-card {
-    flex: 0 1 220px;
+    flex: 0 1 226px;
     gap: 3px;
   }
 
   .hud-center-card {
-    flex: 1 1 240px;
+    flex: 1 1 250px;
     padding: 4px 8px;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .word-progress-badge {
+    font-size: 10.5px;
+    padding: 2px 7px;
+  }
+
+  .res-pill {
+    font-size: 10.5px;
+    padding: 1.5px 6px;
   }
 
   .bounty-zh {
@@ -2456,11 +2668,11 @@ kbd.kbd-cap {
   }
 
   .play-toast {
-    top: 66px;
+    top: 96px;
   }
 
   .hud-perks-strip {
-    top: 72px;
+    top: 114px;
     bottom: auto;
     left: 8px;
     max-width: 210px;

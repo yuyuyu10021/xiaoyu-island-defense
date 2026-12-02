@@ -1,7 +1,7 @@
 /**
- * 《小鱼岛守卫战 · Word Knight》v2.0 UI 壳层与引擎编排主入口 (纯 ESM)
- * - Switch 亮色阳光潮玩大厅（3 模式 × 4 武器 × 学科单元难度）
- * - 100dvh 战斗舞台 + 模式自适应 HUD + 肉鸽三选一弹窗 + Lv3 分支进化/拆除建造栏 + 15 分钟护眼提醒
+ * 《小鱼岛守卫战 · Word Knight》v3.0 UI 壳层与引擎编排主入口 (纯 ESM)
+ * - Switch 亮色阳光暖云大厅（3 模式 × 4 手绘武器 × 学科单元难度）
+ * - 100dvh 战斗舞台 + 磨砂 HUD（弹药匣/炮塔词能/活水词库进度）+ 20 肉鸽词条三选一 + Lv3 分支进化 + 15 分钟护眼提醒
  * - 全端响应式：桌面 1280×800 / iPad 1024×768 / 手机横屏 844×390 / 手机竖屏 390×844
  * - 全局调试钩子 window.__xiaoyuDebug
  */
@@ -29,6 +29,7 @@ import {
   recordRunSummary,
   getStats,
   getTrickyParts,
+  createSessionWordDirector,
 } from './memory.js';
 import { WORD_AUDIO_MAP, audio } from './audio.js';
 import { createInputManager } from './input.js';
@@ -48,6 +49,7 @@ const memoryBridge = {
   recordRunSummary,
   getStats,
   getTrickyParts,
+  createSessionWordDirector,
 };
 
 const WOOD_ICO_HTML =
@@ -111,6 +113,8 @@ function bootApp() {
     btnLobbyMute: document.getElementById('btn-lobby-mute'),
     btnLobbyBgm: document.getElementById('btn-lobby-bgm'),
     heroModeTag: document.getElementById('hero-mode-tag'),
+    heroWeaponBadge: document.getElementById('hero-weapon-badge'),
+    heroWeaponThumb: document.getElementById('hero-weapon-thumb'),
     heroLoadoutTxt: document.getElementById('hero-loadout-txt'),
     heroLoadoutDesc: document.getElementById('hero-loadout-desc'),
     modeSelector: document.getElementById('mode-selector'),
@@ -142,6 +146,9 @@ function bootApp() {
     hudBlitzScore: document.getElementById('hud-blitz-score'),
     hudComboPill: document.getElementById('hud-combo-pill'),
     hudCombo: document.getElementById('hud-combo'),
+    hudAmmoPill: document.getElementById('hud-ammo-pill'),
+    hudTowerEnergyPill: document.getElementById('hud-tower-energy-pill'),
+    hudWordProgress: document.getElementById('hud-word-progress'),
 
     hudBountyPanel: document.getElementById('hud-bounty-panel'),
     bountyZh: document.getElementById('bounty-zh'),
@@ -252,6 +259,11 @@ function bootApp() {
       crystal: 0,
       blitzScore: 0,
       cratesCount: 0,
+      ammo: 18,
+      maxAmmo: 18,
+      towerEnergy: 100,
+      towerEnergyMax: 100,
+      wordProgress: null,
       activePerks: {},
     },
     inPlay: false,
@@ -330,6 +342,16 @@ function bootApp() {
     const weaponObj = WEAPON_MAP.get(appState.weaponId) || HERO_WEAPONS[0];
     if (els.heroModeTag) {
       els.heroModeTag.textContent = `${modeObj.icon} ${modeObj.name}`;
+    }
+    if (els.heroWeaponThumb) {
+      els.heroWeaponThumb.src = weaponObj.sprite || 'assets/sprites/weapons/wpn-1.png';
+      els.heroWeaponThumb.alt = weaponObj.name;
+    }
+    if (els.heroWeaponBadge?.animate) {
+      els.heroWeaponBadge.animate(
+        [{ transform: 'scale(0.86)' }, { transform: 'scale(1.08)' }, { transform: 'scale(1)' }],
+        { duration: 220, easing: 'ease-out' }
+      );
     }
     if (els.heroLoadoutTxt) {
       els.heroLoadoutTxt.textContent = `${modeObj.icon} ${modeObj.name} × ${weaponObj.icon} ${weaponObj.name}`;
@@ -413,10 +435,19 @@ function bootApp() {
       btn.setAttribute('aria-checked', String(appState.weaponId === w.id));
 
       const head = createEl('div', 'weapon-head');
-      head.appendChild(createEl('span', 'weapon-ico', w.icon));
+      const thumb = createEl('img', 'weapon-thumb');
+      thumb.src = w.sprite || 'assets/sprites/weapons/wpn-1.png';
+      thumb.alt = w.name;
+      thumb.width = 42;
+      thumb.height = 42;
+      head.appendChild(thumb);
       head.appendChild(createEl('span', 'weapon-name', w.name));
       btn.appendChild(head);
-      btn.appendChild(createEl('span', 'weapon-tag', w.tag));
+
+      const badges = createEl('div', 'weapon-badges');
+      badges.appendChild(createEl('span', 'weapon-tag', w.tag));
+      badges.appendChild(createEl('span', 'weapon-mag', `💧${w.magSize || 12}发`));
+      btn.appendChild(badges);
 
       btn.addEventListener('click', () => {
         audio.unlock?.();
@@ -1004,6 +1035,79 @@ function bootApp() {
       els.bountyComboTag.textContent = `🔥 ${combo}连击`;
     }
 
+    // 左卡：实时弹匣 & 炮塔词能胶囊
+    const weaponObj = WEAPON_MAP.get(hudState.weaponId || appState.weaponId) || HERO_WEAPONS[0];
+    const maxAmmo = Math.max(1, Math.round(Number(hudState.maxAmmo ?? weaponObj.magSize ?? 18)));
+    const ammo = Math.max(0, Math.round(Number(hudState.ammo ?? maxAmmo)));
+    const isReloading = Boolean(
+      hudState.reloading ?? hudState.isReloading ?? Number(hudState.reloadTimer || 0) > 0
+    );
+    const isUnlimited = Boolean(
+      hudState.unlimitedAmmo ??
+        (Number(hudState.unlimitedAmmoTimer || 0) > 0 || Number(hudState.wordOverloadTimer || 0) > 0)
+    );
+    if (els.hudAmmoPill) {
+      els.hudAmmoPill.classList.toggle('is-reloading', isReloading && !isUnlimited);
+      els.hudAmmoPill.classList.toggle('is-unlimited', isUnlimited);
+      if (isUnlimited) {
+        els.hudAmmoPill.textContent = '🌟 无限弹药';
+      } else if (isReloading) {
+        els.hudAmmoPill.textContent = '🔄 装弹中';
+      } else {
+        els.hudAmmoPill.textContent = `💧 ${ammo}/${maxAmmo}`;
+      }
+    }
+
+    if (els.hudTowerEnergyPill) {
+      els.hudTowerEnergyPill.classList.toggle('hidden', mode === 'blitz');
+      if (mode !== 'blitz') {
+        let energyPct = 100;
+        if (Number.isFinite(Number(hudState.towerEnergyPct))) {
+          energyPct = Math.round(Number(hudState.towerEnergyPct));
+        } else if (hudState.towerEnergy && typeof hudState.towerEnergy === 'object') {
+          const val = Number(hudState.towerEnergy.value ?? hudState.towerEnergy.current ?? 100);
+          const mx = Math.max(
+            1,
+            Number(hudState.towerEnergy.max ?? hudState.towerEnergyMax ?? hudState.maxTowerEnergy ?? 100)
+          );
+          energyPct = Math.round((val / mx) * 100);
+        } else if (
+          hudState.towerEnergy !== undefined &&
+          hudState.towerEnergy !== null &&
+          Number.isFinite(Number(hudState.towerEnergy))
+        ) {
+          const val = Number(hudState.towerEnergy);
+          const mx = Number(hudState.towerEnergyMax ?? hudState.maxTowerEnergy ?? 100);
+          energyPct = mx > 0 ? Math.round((val / mx) * 100) : Math.round(val);
+        }
+        energyPct = Math.max(0, Math.min(100, energyPct));
+        els.hudTowerEnergyPill.textContent = `⚡ 词能 ${energyPct}%`;
+        els.hudTowerEnergyPill.classList.toggle('is-low', energyPct < 30);
+      }
+    }
+
+    // 中卡右侧：活水词库进度徽章
+    if (els.hudWordProgress) {
+      const wp = hudState.wordProgress;
+      if (wp && typeof wp === 'object') {
+        let text = wp.allMode
+          ? `📚 ${wp.currentUnitLabel || '全册活水'}`
+          : `📚 ${wp.currentUnitLabel || 'Unit'} · ${wp.masteredInUnit ?? 0}/${wp.totalInUnit ?? 0}`;
+        const rehearsal = Math.max(0, Math.floor(Number(wp.rehearsalCount ?? 0)));
+        if (rehearsal > 0) {
+          text += ` · 🔁回炉${rehearsal}`;
+        }
+        els.hudWordProgress.textContent = text;
+        els.hudWordProgress.classList.toggle('has-rehearsal', rehearsal > 0);
+        els.hudWordProgress.title = wp.allMode
+          ? '全册活水调度：智能优先复习生词与错词'
+          : `${wp.currentUnitLabel || ''} ${wp.currentUnitTitle || ''}：全部单词连对2轮自动解锁下一单元`;
+      } else {
+        els.hudWordProgress.textContent = appState.unitScope === 'all' ? '📚 全册活水' : '📚 活水词库';
+        els.hudWordProgress.classList.remove('has-rehearsal');
+      }
+    }
+
     // 中心面板：极速突袭全程 & 白天显示悬赏词；夜晚显示波次、宝箱与 Boss
     const showBounty = mode === 'blitz' || phase === 'day';
     const showNight = mode !== 'blitz' && phase === 'night';
@@ -1318,8 +1422,27 @@ function bootApp() {
     appState.prevPhase = 'day';
     appState.hudState.mode = appState.gameMode;
     appState.hudState.weaponId = appState.weaponId;
+    const initWeapon = WEAPON_MAP.get(appState.weaponId) || HERO_WEAPONS[0];
+    appState.hudState.ammo = initWeapon.magSize || 18;
+    appState.hudState.maxAmmo = initWeapon.magSize || 18;
+    appState.hudState.towerEnergy = 100;
+    appState.hudState.towerEnergyMax = 100;
+    appState.hudState.wordProgress = null;
     appState.hudState.activePerks = {};
     renderPerksStrip({});
+    if (els.hudAmmoPill) {
+      els.hudAmmoPill.className = 'res-pill res-ammo';
+      els.hudAmmoPill.textContent = `💧 ${appState.hudState.ammo}/${appState.hudState.maxAmmo}`;
+    }
+    if (els.hudTowerEnergyPill) {
+      els.hudTowerEnergyPill.className = 'res-pill res-energy';
+      els.hudTowerEnergyPill.classList.toggle('hidden', appState.gameMode === 'blitz');
+      els.hudTowerEnergyPill.textContent = '⚡ 词能 100%';
+    }
+    if (els.hudWordProgress) {
+      els.hudWordProgress.classList.remove('has-rehearsal');
+      els.hudWordProgress.textContent = appState.unitScope === 'all' ? '📚 全册活水' : '📚 活水词库';
+    }
 
     els.screenLobby?.classList.remove('active');
     els.screenPlay?.classList.add('active');
@@ -1531,6 +1654,9 @@ function bootApp() {
     },
     getWordAudioMapSize() {
       return Object.keys(WORD_AUDIO_MAP || {}).length;
+    },
+    getPerkPoolSize() {
+      return PERK_POOL.length;
     },
     getBountyWord() {
       return appState.currentBountyWord || engine?.getDebugSnapshot?.()?.bountyWord || null;

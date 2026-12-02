@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
-《小鱼岛守卫战 · Word Knight》v2.0 Playwright 6 维度全端自动化验收脚本
+《小鱼岛守卫战 · Word Knight》v3.0 Playwright 6 维度全端自动化验收脚本
 - 支持 --url (默认 http://127.0.0.1:8915) 与 --file / --file-only 开关
 - 校验 file:/// 直开、桌面 1280x800、iPad 1024x768、手机横屏 844x390、手机竖屏 390x844、多模式与多武器
+- 校验 v3.0 特性：4 张手绘武器缩略图加载、PERK_POOL === 20、弹药消耗与找词满弹、炮塔词能与活水词库进度
 - 捕获 console error / pageerror / HTTP >= 400 / requestfailed
 - 截图输出至 D:\\aijiaoyu\\xiaoyu-island-defense\\verify_shots\\
 """
@@ -208,14 +209,23 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
     page.wait_for_timeout(350)
     lobby_overflow = check_no_horizontal_overflow(page)
     lobby_cards = page.evaluate(
-        """() => ({
-            modes: document.querySelectorAll('#mode-selector .mode-card').length,
-            weapons: document.querySelectorAll('#weapon-selector .weapon-card').length,
-        })"""
+        """() => {
+            const thumbs = Array.from(document.querySelectorAll('#weapon-selector .weapon-card .weapon-thumb'));
+            const weaponThumbsLoaded = thumbs.length === 4 && thumbs.every((img) => img.complete && img.naturalWidth > 0);
+            const heroWpn = document.getElementById('hero-weapon-thumb');
+            const heroWeaponBadgeLoaded = Boolean(heroWpn && heroWpn.complete && heroWpn.naturalWidth > 0);
+            return {
+                modes: document.querySelectorAll('#mode-selector .mode-card').length,
+                weapons: document.querySelectorAll('#weapon-selector .weapon-card').length,
+                weaponThumbsCount: thumbs.length,
+                weaponThumbsLoaded,
+                heroWeaponBadgeLoaded,
+            };
+        }"""
     )
     page.screenshot(path=str(SHOTS_DIR / "01_lobby_desktop.png"))
 
-    # 点击开始守岛冒险，等待 550ms 断言开局静默不吵 + 地形烘焙 + 帧耗时
+    # 点击开始守岛冒险，等待 600ms 断言开局静默不吵 + 地形烘焙 + 帧耗时 + PERK_POOL === 20 + HUD 布局
     page.click("#btn-start-game")
     page.wait_for_timeout(600)
     silent_audio = page.evaluate("() => window.__xiaoyuDebug?.getAudioState?.() || {}")
@@ -224,6 +234,11 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
     terrain_baked = bool(init_snap.get("terrainBaked") is True)
     avg_frame_ms = float(init_snap.get("avgFrameMs", 0) or 0)
     perf_ok = avg_frame_ms < 40.0
+    perk_pool_size = init_snap.get("perkPoolSize")
+    if perk_pool_size is None:
+        perk_pool_size = page.evaluate("() => window.__xiaoyuDebug?.getPerkPoolSize?.() || 0")
+    perk_pool_ok = int(perk_pool_size or 0) == 20
+    desktop_hud = check_hud_layout(page)
     page.screenshot(path=str(SHOTS_DIR / "02_day_battle_desktop.png"))
 
     # 点击「听发音」按钮，断言触发 .mp3 HTTP 200/206 且 speakCount >= 1
@@ -232,6 +247,56 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
     after_speak_audio = page.evaluate("() => window.__xiaoyuDebug?.getAudioState?.() || {}")
     speak_ok = after_speak_audio.get("speakCount", 0) >= 1 and any(
         r["status"] in (200, 206) for r in mp3_responses
+    )
+
+    # 弹药消耗与找词满弹联动验证 + 活水词库调度验证
+    page.evaluate("() => window.__xiaoyuDebug.setVirtualInput({ firing: true })")
+    page.wait_for_timeout(450)
+    ammo_fire_snap = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()")
+    page.evaluate("() => window.__xiaoyuDebug.setVirtualInput({ firing: false })")
+
+    ammo_after_fire = ammo_fire_snap.get("ammo") if isinstance(ammo_fire_snap, dict) else None
+    if ammo_after_fire is None and isinstance(ammo_fire_snap, dict):
+        ammo_after_fire = (ammo_fire_snap.get("hero") or {}).get("ammo")
+    max_ammo_fire = ammo_fire_snap.get("maxAmmo") if isinstance(ammo_fire_snap, dict) else None
+    if max_ammo_fire is None and isinstance(ammo_fire_snap, dict):
+        max_ammo_fire = (ammo_fire_snap.get("hero") or {}).get("maxAmmo")
+    ammo_consumed_ok = (
+        ammo_after_fire is not None
+        and max_ammo_fire is not None
+        and float(ammo_after_fire) < float(max_ammo_fire)
+    )
+
+    page.evaluate("() => window.__xiaoyuDebug.hitTarget('correct')")
+    page.wait_for_timeout(180)
+    ammo_refill_snap = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()")
+    ammo_after_word = ammo_refill_snap.get("ammo") if isinstance(ammo_refill_snap, dict) else None
+    if ammo_after_word is None and isinstance(ammo_refill_snap, dict):
+        ammo_after_word = (ammo_refill_snap.get("hero") or {}).get("ammo")
+    max_ammo_refill = ammo_refill_snap.get("maxAmmo") if isinstance(ammo_refill_snap, dict) else None
+    if max_ammo_refill is None and isinstance(ammo_refill_snap, dict):
+        max_ammo_refill = (ammo_refill_snap.get("hero") or {}).get("maxAmmo")
+    ammo_refill_ok = (
+        ammo_after_word is not None
+        and max_ammo_refill is not None
+        and float(ammo_after_word) == float(max_ammo_refill)
+    )
+    ammo_ok = ammo_consumed_ok and ammo_refill_ok
+
+    word_progress = ammo_refill_snap.get("wordProgress") if isinstance(ammo_refill_snap, dict) else None
+    word_progress_ok = (
+        isinstance(word_progress, dict)
+        and bool(word_progress.get("currentUnitLabel"))
+        and "totalUnits" in word_progress
+        and "unlockedCount" in word_progress
+        and "rehearsalCount" in word_progress
+    )
+    hud_pills = page.evaluate(
+        """() => ({
+            ammoText: (document.getElementById('hud-ammo-pill')?.textContent || '').trim(),
+            energyText: (document.getElementById('hud-tower-energy-pill')?.textContent || '').trim(),
+            wordProgressText: (document.getElementById('hud-word-progress')?.textContent || '').trim(),
+        })"""
     )
 
     # 连续命中正确目标以验证木/晶/连击即时增长
@@ -426,10 +491,16 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
         lobby_overflow["ok"]
         and lobby_cards["modes"] == 3
         and lobby_cards["weapons"] == 4
+        and lobby_cards["weaponThumbsLoaded"]
+        and lobby_cards["heroWeaponBadgeLoaded"]
+        and perk_pool_ok
         and terrain_baked
         and perf_ok
+        and desktop_hud["ok"]
         and silent_ok
         and speak_ok
+        and ammo_ok
+        and word_progress_ok
         and collect_ok
         and wrong_ok
         and build_ok
@@ -444,10 +515,21 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
         "passed": passed,
         "lobbyOverflow": lobby_overflow,
         "lobbyCards": lobby_cards,
+        "perkPoolSize": perk_pool_size,
+        "perkPoolOk": perk_pool_ok,
         "terrainBaked": terrain_baked,
         "avgFrameMs": avg_frame_ms,
+        "desktopHud": desktop_hud,
         "silentStartOk": silent_ok,
         "speakOk": speak_ok,
+        "ammoConsumedOk": ammo_consumed_ok,
+        "ammoAfterFire": ammo_after_fire,
+        "ammoRefillOk": ammo_refill_ok,
+        "ammoAfterWord": ammo_after_word,
+        "maxAmmo": max_ammo_refill,
+        "wordProgressOk": word_progress_ok,
+        "wordProgress": word_progress,
+        "hudPills": hud_pills,
         "mp3Statuses": [r["status"] for r in mp3_responses],
         "collectOk": collect_ok,
         "wrongOk": wrong_ok,
@@ -702,7 +784,7 @@ def run_modes_and_weapons_scenario(browser: Browser, url: str) -> dict[str, Any]
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="小鱼岛守卫战 v2.0 Playwright 6 维度全端验收脚本")
+    parser = argparse.ArgumentParser(description="小鱼岛守卫战 v3.0 Playwright 6 维度全端验收脚本")
     parser.add_argument("--url", default="http://127.0.0.1:8915", help="本地 HTTP 服务地址")
     parser.add_argument(
         "--file",

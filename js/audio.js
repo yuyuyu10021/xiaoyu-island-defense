@@ -862,6 +862,60 @@ export const audio = {
         // 阳光风车轻快产金叮
         playPianoTone(c, 783.99, now, 0.18, 0.12);
         playPianoTone(c, 1046.5, now + 0.05, 0.24, 0.12);
+        return;
+      }
+
+      if (kind === 'reload') {
+        // 清脆咔哒装弹音
+        const osc = c.createOscillator();
+        const gain = c.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(520, now);
+        osc.frequency.exponentialRampToValueAtTime(920, now + 0.05);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(0.16, now + 0.008);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
+        osc.connect(gain);
+        gain.connect(dest);
+        osc.start(now);
+        osc.stop(now + 0.09);
+        return;
+      }
+
+      if (kind === 'unit_unlock') {
+        // 新单元活水扩容凯旋四音阶
+        [523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((freq, idx) => {
+          playPianoTone(c, freq, now + idx * 0.055, 0.36, 0.16);
+        });
+        return;
+      }
+
+      if (kind === 'shield_break') {
+        // 玻璃/词盾碎裂脆响
+        [1174.66, 880, 1480].forEach((freq, idx) => {
+          playPianoTone(c, freq, now + idx * 0.025, 0.16, 0.14);
+        });
+        return;
+      }
+
+      if (kind === 'sapper_boom') {
+        // 温和低频爆破闷响（不刺耳）
+        const osc = c.createOscillator();
+        const filter = c.createBiquadFilter();
+        const gain = c.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(160, now);
+        osc.frequency.exponentialRampToValueAtTime(42, now + 0.22);
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(340, now);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(0.24, now + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.25);
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(dest);
+        osc.start(now);
+        osc.stop(now + 0.26);
       }
     } catch {
       // 静默忽略

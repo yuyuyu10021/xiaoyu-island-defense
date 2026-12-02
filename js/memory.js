@@ -564,4 +564,195 @@ export function getTrickyParts(en, tricky) {
   };
 }
 
+/**
+ * 活水词库调度器（无尽扩容 + 错词慢回炉）：
+ * - 单单元开局连对 2 轮（且无待回炉错词）自动解锁扩容下一单元
+ * - 答错词进入冷却回炉队列，隔 3 题后温柔重考，连续答对 2 次彻底巩固
+ */
+export function createSessionWordDirector(initialUnitScope = 'all') {
+  const allMode = !initialUnitScope || initialUnitScope === 'all' || !UNIT_MAP.has(initialUnitScope);
+  const orderedUnitIds = UNITS.map((u) => u.id);
+  const unlockedUnitIds = allMode ? [...orderedUnitIds] : [initialUnitScope];
+  const sessionWordCorrect = new Map();
+  const rehearsalQueue = []; // [{ id, cooldown, streak }]
+  let pendingExpandedUnit = null;
+
+  const getActivePool = () => {
+    const words = [];
+    for (const uid of unlockedUnitIds) {
+      const u = UNIT_MAP.get(uid);
+      if (u && Array.isArray(u.words)) words.push(...u.words);
+    }
+    return words.length > 0 ? words : ALL_WORDS;
+  };
+
+  const checkAutoExpand = () => {
+    if (allMode || unlockedUnitIds.length >= orderedUnitIds.length) return null;
+    if (rehearsalQueue.length > 0) return null;
+
+    const latestUnitId = unlockedUnitIds[unlockedUnitIds.length - 1];
+    const latestUnit = UNIT_MAP.get(latestUnitId);
+    if (!latestUnit || !Array.isArray(latestUnit.words) || latestUnit.words.length === 0) return null;
+
+    let mastered = 0;
+    for (const w of latestUnit.words) {
+      if ((sessionWordCorrect.get(w.id) || 0) >= 2) mastered += 1;
+    }
+    const allTwoRounds = mastered >= latestUnit.words.length;
+    if (!allTwoRounds) return null;
+
+    // 顺延解锁下一个尚未解锁的单元（循环顺序覆盖全部 8 单元）
+    const startIdx = orderedUnitIds.indexOf(latestUnitId);
+    for (let step = 1; step < orderedUnitIds.length; step++) {
+      const nextId = orderedUnitIds[(startIdx + step) % orderedUnitIds.length];
+      if (!unlockedUnitIds.includes(nextId)) {
+        unlockedUnitIds.push(nextId);
+        const nextUnit = UNIT_MAP.get(nextId);
+        pendingExpandedUnit = nextUnit
+          ? { id: nextUnit.id, unitLabel: nextUnit.unitLabel, title: nextUnit.title }
+          : null;
+        return pendingExpandedUnit;
+      }
+    }
+    return null;
+  };
+
+  function getProgress() {
+    const latestUnitId = unlockedUnitIds[unlockedUnitIds.length - 1];
+    const latestUnit = UNIT_MAP.get(latestUnitId);
+    let masteredInUnit = 0;
+    const totalInUnit = latestUnit?.words?.length || 0;
+    if (latestUnit?.words) {
+      for (const w of latestUnit.words) {
+        if ((sessionWordCorrect.get(w.id) || 0) >= 2) masteredInUnit += 1;
+      }
+    }
+    return {
+      allMode,
+      unlockedCount: unlockedUnitIds.length,
+      totalUnits: orderedUnitIds.length,
+      currentUnitId: latestUnitId,
+      currentUnitLabel: allMode ? '全册活水' : latestUnit?.unitLabel || 'Unit',
+      currentUnitTitle: allMode ? 'PEP 三年级全册' : latestUnit?.title || '',
+      masteredInUnit,
+      totalInUnit,
+      rehearsalCount: rehearsalQueue.length,
+    };
+  }
+
+  function nextBountyWord(excludeIds = []) {
+    const excludeSet = new Set(Array.isArray(excludeIds) ? excludeIds : Array.from(excludeIds || []));
+
+    // 1. 冷却递减并优先抽取到期回炉错词
+    for (const item of rehearsalQueue) {
+      item.cooldown -= 1;
+    }
+    const readyWrong = rehearsalQueue.find((item) => item.cooldown <= 0 && !excludeSet.has(item.id))
+      || rehearsalQueue.find((item) => item.cooldown <= 0);
+    if (readyWrong && WORD_MAP.has(readyWrong.id)) {
+      const expanded = pendingExpandedUnit;
+      pendingExpandedUnit = null;
+      return {
+        word: formatWord(WORD_MAP.get(readyWrong.id)),
+        isRehearsal: true,
+        expandedUnit: expanded,
+        progress: getProgress(),
+      };
+    }
+
+    // 2. 从当前已解锁词池优先挑本局掌握次数 < 2 的新词/生词
+    const pool = getActivePool();
+    let candidates = pool.filter((w) => !excludeSet.has(w.id));
+    if (candidates.length === 0) {
+      const lastId = Array.isArray(excludeIds) && excludeIds.length > 0 ? excludeIds[excludeIds.length - 1] : null;
+      candidates = pool.length > 1 && lastId ? pool.filter((w) => w.id !== lastId) : pool;
+    }
+
+    const unmastered = candidates.filter((w) => (sessionWordCorrect.get(w.id) || 0) < 2);
+    const drawFrom = unmastered.length > 0 ? unmastered : candidates;
+
+    const profile = loadProfile();
+    const wrongSet = new Set(profile.wrongIds);
+    const nowMs = Date.now();
+    const weighted = drawFrom.map((w) => {
+      const sessDone = sessionWordCorrect.get(w.id) || 0;
+      const card = profile.cards[w.id] ? hydrateCard(profile.cards[w.id]) : null;
+      const isDue = Boolean(card && card.reps > 0 && card.due.getTime() <= nowMs);
+      let weight = sessDone === 0 ? 5 : sessDone === 1 ? 3 : 1;
+      if (wrongSet.has(w.id)) weight += 4;
+      if (isDue) weight += 3;
+      return { word: w, weight };
+    });
+
+    const totalWeight = weighted.reduce((acc, it) => acc + it.weight, 0);
+    let chosen = weighted[0].word;
+    if (totalWeight > 0) {
+      let r = Math.random() * totalWeight;
+      for (const it of weighted) {
+        r -= it.weight;
+        if (r <= 0) {
+          chosen = it.word;
+          break;
+        }
+      }
+    }
+
+    const expanded = pendingExpandedUnit;
+    pendingExpandedUnit = null;
+    return {
+      word: formatWord(chosen),
+      isRehearsal: false,
+      expandedUnit: expanded,
+      progress: getProgress(),
+    };
+  }
+
+  function recordSessionResult(wordId, isCorrect) {
+    const id = String(wordId || '');
+    const res = recordReview(id, isCorrect);
+    if (!id) {
+      return { ...res, expandedUnit: null, progress: getProgress() };
+    }
+
+    const idx = rehearsalQueue.findIndex((item) => item.id === id);
+    if (isCorrect) {
+      sessionWordCorrect.set(id, (sessionWordCorrect.get(id) || 0) + 1);
+      if (idx >= 0) {
+        rehearsalQueue[idx].streak += 1;
+        if (rehearsalQueue[idx].streak >= 2) {
+          rehearsalQueue.splice(idx, 1);
+        } else {
+          rehearsalQueue[idx].cooldown = 2;
+        }
+      }
+    } else {
+      if (idx >= 0) {
+        rehearsalQueue[idx].cooldown = 3;
+        rehearsalQueue[idx].streak = 0;
+      } else {
+        rehearsalQueue.push({ id, cooldown: 3, streak: 0 });
+      }
+    }
+
+    const expandedUnit = checkAutoExpand();
+    return {
+      ...res,
+      expandedUnit,
+      progress: getProgress(),
+    };
+  }
+
+  function pickDistractorsForSession(targetWord, count = 2) {
+    return pickDistractors(targetWord, count, allMode ? 'all' : unlockedUnitIds[unlockedUnitIds.length - 1]);
+  }
+
+  return {
+    nextBountyWord,
+    recordSessionResult,
+    pickDistractors: pickDistractorsForSession,
+    getProgress,
+    getUnlockedUnitIds: () => [...unlockedUnitIds],
+  };
+}
+
 export { UNITS, ALL_WORDS, WORD_MAP };
