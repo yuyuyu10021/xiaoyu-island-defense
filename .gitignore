@@ -1,0 +1,8 @@
+.env
+credentials.json
+_raw_sprites/
+verify_shots/
+*.log
+*.zip
+.DS_Store
+Thumbs.db

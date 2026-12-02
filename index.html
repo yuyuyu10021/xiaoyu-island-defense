@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>小鱼岛守卫战 · Word Knight</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2338BDF8' stroke='%231E293B' stroke-width='4'/%3E%3Cpath d='M16 34c8-11 21-11 29-3l7-6v18l-7-6c-8 8-21 8-29-3z' fill='%23F97316' stroke='%231E293B' stroke-width='3' stroke-linejoin='round'/%3E%3Ccircle cx='25' cy='31' r='3' fill='%231E293B'/%3E%3Ccircle cx='24' cy='30' r='1' fill='%23FFFDF7'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+
+    <!-- ==================== 1. Switch 亮色大厅 (#screen-lobby) ==================== -->
+    <section id="screen-lobby" class="screen active" aria-label="小鱼岛守卫战大厅">
+      <header class="lobby-topbar">
+        <div class="brand-group">
+          <div class="brand-badge">
+            <img src="assets/sprites/hero/avatar.png" alt="小鱼头像" class="brand-avatar">
+          </div>
+          <div class="brand-titles">
+            <div class="brand-pill">WORD KNIGHT · 岛屿守卫</div>
+            <h1 class="brand-title">小鱼岛守卫战</h1>
+          </div>
+        </div>
+
+        <div class="topbar-meta">
+          <div class="stat-capsules" aria-label="学习战绩">
+            <div class="stat-pill" title="今日已练单词数">
+              <span class="stat-ico" aria-hidden="true">📚</span>
+              <span class="stat-label">今日</span>
+              <strong id="stat-today" class="stat-val">0</strong>
+            </div>
+            <div class="stat-pill stat-pill-warn" title="待巩固错词数">
+              <span class="stat-ico" aria-hidden="true">📝</span>
+              <span class="stat-label">错词</span>
+              <strong id="stat-wrong" class="stat-val">0</strong>
+            </div>
+            <div class="stat-pill stat-pill-gold" title="累计获得星币">
+              <span class="stat-ico" aria-hidden="true">⭐</span>
+              <span class="stat-label">星币</span>
+              <strong id="stat-coins" class="stat-val">0</strong>
+            </div>
+          </div>
+
+          <div class="audio-switches">
+            <button id="btn-lobby-mute" class="switch-chip" type="button" aria-label="切换音效开关" aria-pressed="true">
+              <span class="chip-ico" aria-hidden="true">🔊</span>
+              <span class="chip-txt">音效</span>
+            </button>
+            <button id="btn-lobby-bgm" class="switch-chip is-off" type="button" aria-label="切换背景音乐开关" aria-pressed="false">
+              <span class="chip-ico" aria-hidden="true">🎵</span>
+              <span class="chip-txt">音乐</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main class="lobby-main">
+        <div class="lobby-grid">
+          <!-- 左侧：小鱼主角英雄展示卡 -->
+          <aside class="hero-card switch-card">
+            <div class="hero-stage-banner">
+              <span class="hero-tag">PEP 三年级全册 · 135 词真音</span>
+              <span class="hero-mode-tag">白天割草 · 夜晚塔防</span>
+            </div>
+
+            <div class="hero-portrait-wrap">
+              <div class="hero-halo" aria-hidden="true"></div>
+              <img src="assets/sprites/hero/portrait.png" alt="小鱼彩墨勇者立绘" class="hero-portrait">
+            </div>
+
+            <div class="hero-mantra">
+              <span class="mantra-badge">玩法口诀</span>
+              <p class="mantra-text">白天走位砍单词收集木晶 → 夜晚建墙造塔守卫海岛</p>
+            </div>
+
+            <div class="controls-guide" aria-label="操作按键提示">
+              <div class="guide-item"><kbd>WASD</kbd><span>移动走位</span></div>
+              <div class="guide-item"><kbd>Space</kbd><span>水枪攻击</span></div>
+              <div class="guide-item"><kbd>Shift</kbd><span>翻滚 / 大招</span></div>
+              <div class="guide-item"><kbd>1/2/3</kbd><span>建墙/哨塔/冰塔</span></div>
+              <div class="guide-item"><kbd>E / F</kbd><span>升级 / 修复</span></div>
+              <div class="guide-item"><kbd>R</kbd><span>听单词发音</span></div>
+            </div>
+          </aside>
+
+          <!-- 右侧：备战配置面板 -->
+          <section class="config-panel switch-card" aria-label="出战配置">
+            <!-- 学科 / 年级拓展栏 -->
+            <div class="config-block">
+              <div class="block-head">
+                <h2 class="block-title">1. 选择学科与词库包</h2>
+                <span class="block-hint">全科扩展架构已就绪</span>
+              </div>
+              <div id="subject-packs" class="subject-grid" role="radiogroup" aria-label="学科年级词库"></div>
+            </div>
+
+            <!-- 单元范围选择 -->
+            <div class="config-block">
+              <div class="block-head">
+                <h2 class="block-title">2. 选择挑战单元</h2>
+                <span id="unit-word-summary" class="block-hint">已选：全部 135 词</span>
+              </div>
+              <div id="unit-selector" class="unit-chips" role="radiogroup" aria-label="单元范围"></div>
+            </div>
+
+            <!-- 难度三档 -->
+            <div class="config-block">
+              <div class="block-head">
+                <h2 class="block-title">3. 选择守卫难度</h2>
+                <span class="block-hint">难度影响昼夜节奏与星币倍率</span>
+              </div>
+              <div id="difficulty-selector" class="difficulty-grid" role="radiogroup" aria-label="守卫难度"></div>
+            </div>
+
+            <!-- 底部行动栏 -->
+            <div class="lobby-actions">
+              <button id="btn-open-wrong" class="switch-btn switch-btn-secondary" type="button">
+                <span class="btn-ico" aria-hidden="true">📖</span>
+                <span>错词图鉴</span>
+                <span id="lobby-wrong-badge" class="pill-count hidden">0</span>
+              </button>
+              <button id="btn-start-game" class="switch-btn switch-btn-primary" type="button">
+                <span class="btn-ico" aria-hidden="true">⚔️</span>
+                <span>开始守岛冒险！</span>
+              </button>
+            </div>
+          </section>
+        </div>
+      </main>
+    </section>
+
+    <!-- ==================== 2. 战斗舞台 (#screen-play) ==================== -->
+    <section id="screen-play" class="screen" aria-label="小鱼岛守卫战场">
+      <div id="canvas-stage" class="canvas-stage">
+        <canvas id="game-canvas" aria-label="海岛战斗画布"></canvas>
+      </div>
+
+      <!-- 顶部轻盈三区 HUD -->
+      <header id="play-hud" class="play-hud">
+        <!-- 左卡：天数 / 昼夜 / 血条 / 资源 -->
+        <div id="hud-left-card" class="hud-card hud-left-card">
+          <div class="hud-phase-row">
+            <span id="hud-day-badge" class="hud-day-pill">第 1/3 天</span>
+            <span id="hud-phase-badge" class="hud-phase-pill is-day">☀️ 白天</span>
+            <strong id="hud-timer" class="hud-timer">45s</strong>
+            <button id="btn-skip-day" class="hud-mini-btn" type="button" title="提前进入夜晚守卫">
+              <span>提前入夜</span>
+            </button>
+          </div>
+          <div class="hud-bars-row">
+            <div class="hud-bar-item" title="小鱼基地血量">
+              <span class="bar-label">🏠</span>
+              <div class="bar-track">
+                <div id="hud-base-bar" class="bar-fill bar-base" style="width: 100%"></div>
+              </div>
+              <span id="hud-base-txt" class="bar-val">600</span>
+            </div>
+            <div class="hud-bar-item" title="小鱼主角血量">
+              <span class="bar-label">❤️</span>
+              <div class="bar-track">
+                <div id="hud-hero-bar" class="bar-fill bar-hero" style="width: 100%"></div>
+              </div>
+              <span id="hud-hero-txt" class="bar-val">120</span>
+            </div>
+          </div>
+          <div class="hud-res-row">
+            <span class="res-pill" title="木材资源"><svg class="ico-wood" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="4" width="13" height="8" rx="2.5" fill="#D97706" stroke="#1E293B" stroke-width="1.4"/><line x1="4.5" y1="6.8" x2="11.5" y2="6.8" stroke="#FEF3C7" stroke-width="1.2" stroke-linecap="round"/><line x1="5.5" y1="9.2" x2="10.5" y2="9.2" stroke="#92400E" stroke-width="1.2" stroke-linecap="round"/></svg> <strong id="hud-wood">20</strong></span>
+            <span class="res-pill res-crystal" title="晶石资源">💎 <strong id="hud-crystal">15</strong></span>
+            <span id="hud-combo-pill" class="res-pill res-combo hidden">🔥 <strong id="hud-combo">0</strong>连击</span>
+          </div>
+        </div>
+
+        <!-- 中卡：白天悬赏词 / 夜晚波次与 Boss -->
+        <div id="hud-center-card" class="hud-card hud-center-card">
+          <!-- 白天悬赏词面板 -->
+          <div id="hud-bounty-panel" class="bounty-panel">
+            <div class="bounty-main-row">
+              <div class="bounty-word-info">
+                <span class="bounty-prefix">找：</span>
+                <strong id="bounty-zh" class="bounty-zh">准备中</strong>
+                <span id="bounty-emoji" class="bounty-emoji" aria-hidden="true">✨</span>
+                <span id="bounty-phonetic" class="bounty-phonetic"></span>
+              </div>
+              <div class="bounty-actions">
+                <span id="bounty-combo-tag" class="bounty-combo-tag hidden">🔥 0</span>
+                <button id="btn-speak-word" class="speak-btn" type="button" aria-label="听当前单词发音">
+                  <span class="speak-ico" aria-hidden="true">🔊</span>
+                  <span class="speak-label">听发音</span>
+                  <kbd class="kbd-cap">R</kbd>
+                </button>
+              </div>
+            </div>
+            <!-- 打错词温柔提示条 -->
+            <div id="wrong-feedback-banner" class="wrong-feedback-banner hidden" role="status">
+              <span class="wrong-fb-ico" aria-hidden="true">💡</span>
+              <span id="wrong-feedback-text" class="wrong-fb-text"></span>
+            </div>
+          </div>
+
+          <!-- 夜晚波次与 Boss 战况面板 -->
+          <div id="hud-night-panel" class="night-panel hidden">
+            <div class="night-wave-row">
+              <span class="night-wave-title">🌙 夜晚怪潮守卫中</span>
+              <span class="night-enemy-badge">剩余敌怪：<strong id="hud-enemies-left">0</strong></span>
+            </div>
+            <div id="boss-hp-wrap" class="boss-hp-wrap hidden">
+              <div class="boss-hp-head">
+                <span class="boss-name">👑 墨水大魔王</span>
+                <span id="boss-hp-txt" class="boss-hp-txt">760 / 760</span>
+              </div>
+              <div class="boss-bar-track">
+                <div id="boss-hp-bar" class="boss-bar-fill" style="width: 100%"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 右卡：音效 / BGM / 护眼计时 / 返回大厅 -->
+        <div id="hud-right-card" class="hud-card hud-right-card">
+          <div class="eyecare-pill" title="15分钟护眼计时器">
+            <span aria-hidden="true">👀</span>
+            <span id="play-eyecare-timer">00:00</span>
+          </div>
+          <button id="btn-play-mute" class="hud-icon-btn" type="button" title="切换音效" aria-label="切换音效">🔊</button>
+          <button id="btn-play-bgm" class="hud-icon-btn is-off" type="button" title="切换音乐" aria-label="切换音乐">🎵</button>
+          <button id="btn-toggle-touch" class="hud-icon-btn" type="button" title="切换触屏摇杆显示" aria-label="切换触屏按键">🎮</button>
+          <button id="btn-back-lobby" class="hud-icon-btn hud-exit-btn" type="button" title="返回大厅" aria-label="返回大厅">🏠</button>
+        </div>
+      </header>
+
+      <!-- 15 分钟护眼温柔提醒条 -->
+      <div id="eyecare-banner" class="eyecare-banner hidden" role="status">
+        <span>👀 小勇者已专注守护海岛 15 分钟啦！建议远眺窗外 20 秒保护眼睛～</span>
+        <button id="btn-dismiss-eyecare" class="eyecare-close" type="button">知道了</button>
+      </div>
+
+      <!-- 轻量浮动提示 -->
+      <div id="play-toast" class="play-toast hidden" role="status" aria-live="polite"></div>
+
+      <!-- 底部上下文建造栏（靠近基座时自动浮现） -->
+      <div id="build-bar" class="build-bar hidden" aria-label="基座建造与升级栏">
+        <div class="build-bar-head">
+          <span id="build-pad-name" class="build-pad-name">北门基座</span>
+          <span id="build-pad-status" class="build-pad-status">空基座 · 可建造</span>
+        </div>
+
+        <!-- 空基座：3 个建造卡 -->
+        <div id="build-options" class="build-options"></div>
+
+        <!-- 已有建筑：状态与升级/修复 -->
+        <div id="build-existing" class="build-existing hidden">
+          <div class="existing-info">
+            <strong id="existing-name" class="existing-name">水枪哨塔 Lv.1</strong>
+            <div class="existing-hp-row">
+              <div class="bar-track bar-track-sm">
+                <div id="existing-hp-bar" class="bar-fill bar-base" style="width: 100%"></div>
+              </div>
+              <span id="existing-hp-txt" class="existing-hp-txt">160/160</span>
+            </div>
+          </div>
+          <div class="existing-actions">
+            <button id="btn-pad-upgrade" class="build-action-btn is-upgrade" type="button">
+              <kbd class="kbd-cap">E</kbd>
+              <span id="upgrade-btn-label">升级</span>
+            </button>
+            <button id="btn-pad-repair" class="build-action-btn is-repair" type="button">
+              <kbd class="kbd-cap">F</kbd>
+              <span id="repair-btn-label">修复</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 手机/触屏专用：左下摇杆 + 右下角扇形大按键区 -->
+      <div id="touch-controls" class="touch-controls hidden" aria-label="触屏操控区">
+        <div id="touch-joystick" class="touch-joystick" aria-label="虚拟方向摇杆">
+          <div id="joystick-base" class="joystick-base">
+            <div id="joystick-thumb" class="joystick-thumb"></div>
+          </div>
+        </div>
+
+        <div class="touch-action-fan">
+          <button id="btn-touch-speak" class="touch-btn touch-btn-speak" type="button" aria-label="听单词发音">
+            <span class="t-ico">🔊</span>
+            <span class="t-lbl">读词</span>
+          </button>
+          <button id="btn-touch-build" class="touch-btn touch-btn-build" type="button" aria-label="建造或升级">
+            <span class="t-ico">🔨</span>
+            <span id="touch-build-lbl" class="t-lbl">建造</span>
+          </button>
+          <button id="btn-touch-roll" class="touch-btn touch-btn-roll" type="button" aria-label="翻滚与大招">
+            <span class="t-ico">💨</span>
+            <span id="touch-roll-pct" class="t-lbl">100%</span>
+          </button>
+          <button id="btn-touch-attack" class="touch-btn touch-btn-attack" type="button" aria-label="攻击与采集">
+            <span class="t-ico">💦</span>
+            <span class="t-lbl">攻击</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 3. 错词图鉴弹窗 (#modal-wrong) ==================== -->
+    <div id="modal-wrong" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-wrong-title">
+      <div class="modal-card switch-card">
+        <header class="modal-head">
+          <div>
+            <h2 id="modal-wrong-title" class="modal-title">📖 FSRS 错词图鉴</h2>
+            <p class="modal-sub">点击单词卡片即可跟读发音，点「已掌握」可移出复习清单</p>
+          </div>
+          <button id="btn-close-wrong" class="modal-close-btn" type="button" aria-label="关闭错词图鉴">✕</button>
+        </header>
+
+        <div id="wrong-modal-list" class="wrong-list"></div>
+
+        <footer class="modal-foot">
+          <button id="btn-clear-wrong" class="switch-btn switch-btn-ghost" type="button">清空全部错词</button>
+          <button id="btn-close-wrong-foot" class="switch-btn switch-btn-primary" type="button">返回大厅</button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- ==================== 4. 通关 / 整备结算弹窗 (#modal-result) ==================== -->
+    <div id="modal-result" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-result-title">
+      <div class="modal-card switch-card modal-result-card">
+        <div class="result-hero-head">
+          <div id="result-stars" class="result-stars" aria-label="星级评价">⭐⭐⭐</div>
+          <h2 id="modal-result-title" class="modal-title result-title">海岛守卫成功！</h2>
+          <p id="result-subtitle" class="modal-sub">小鱼和防线稳稳守住了全岛单词宝藏！</p>
+        </div>
+
+        <div class="result-metrics">
+          <div class="metric-box">
+            <span class="metric-lbl">消灭敌怪</span>
+            <strong id="res-kills" class="metric-val">0</strong>
+          </div>
+          <div class="metric-box">
+            <span class="metric-lbl">采集词数</span>
+            <strong id="res-words" class="metric-val">0</strong>
+          </div>
+          <div class="metric-box">
+            <span class="metric-lbl">最高连击</span>
+            <strong id="res-combo" class="metric-val">0</strong>
+          </div>
+          <div class="metric-box metric-gold">
+            <span class="metric-lbl">获得星币</span>
+            <strong id="res-coins" class="metric-val">+0</strong>
+          </div>
+        </div>
+
+        <div class="result-review-section">
+          <div class="review-head">
+            <h3 class="review-title">🧠 本局 FSRS 错词复习卡片</h3>
+            <span class="review-hint">点击卡片听真人发音</span>
+          </div>
+          <div id="result-wrong-list" class="wrong-list wrong-list-compact"></div>
+        </div>
+
+        <footer class="modal-foot">
+          <button id="btn-result-lobby" class="switch-btn switch-btn-secondary" type="button">🏠 返回大厅</button>
+          <button id="btn-result-retry" class="switch-btn switch-btn-primary" type="button">🔄 再来一局</button>
+        </footer>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- 双协议（file:/// & http://）唯一经典脚本入口 -->
+  <script defer src="js/app.bundle.js"></script>
+</body>
+</html>
