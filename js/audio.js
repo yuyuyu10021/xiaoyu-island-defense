@@ -798,6 +798,70 @@ export const audio = {
         gain.connect(dest);
         osc.start(now);
         osc.stop(now + 0.38);
+        return;
+      }
+
+      if (kind === 'perk') {
+        // 技能三选一升级晶莹琶音
+        [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
+          playPianoTone(c, freq, now + idx * 0.045, 0.35, 0.16);
+        });
+        return;
+      }
+
+      if (kind === 'crate') {
+        // 击破单词金宝箱脆响 + 惊喜双音
+        playPianoTone(c, 880, now, 0.2, 0.18);
+        playPianoTone(c, 1318.51, now + 0.06, 0.32, 0.18);
+        return;
+      }
+
+      if (kind === 'sell') {
+        // 拆除退还资源叮铃
+        playPianoTone(c, 659.25, now, 0.18, 0.15);
+        playPianoTone(c, 523.25, now + 0.06, 0.22, 0.15);
+        return;
+      }
+
+      if (kind === 'lightning') {
+        // 脆电弧滋啦
+        const osc = c.createOscillator();
+        const gain = c.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(980, now);
+        osc.frequency.exponentialRampToValueAtTime(220, now + 0.09);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(0.11, now + 0.006);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.095);
+        osc.connect(gain);
+        gain.connect(dest);
+        osc.start(now);
+        osc.stop(now + 0.1);
+        return;
+      }
+
+      if (kind === 'boomerang') {
+        // 回旋镖呼呼风声
+        const osc = c.createOscillator();
+        const gain = c.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(240, now);
+        osc.frequency.linearRampToValueAtTime(420, now + 0.07);
+        osc.frequency.linearRampToValueAtTime(210, now + 0.15);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(0.15, now + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+        osc.connect(gain);
+        gain.connect(dest);
+        osc.start(now);
+        osc.stop(now + 0.17);
+        return;
+      }
+
+      if (kind === 'windmill') {
+        // 阳光风车轻快产金叮
+        playPianoTone(c, 783.99, now, 0.18, 0.12);
+        playPianoTone(c, 1046.5, now + 0.05, 0.24, 0.12);
       }
     } catch {
       // 静默忽略

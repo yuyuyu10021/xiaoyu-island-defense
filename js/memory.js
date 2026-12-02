@@ -18,6 +18,8 @@ const scheduler = fsrs(fsrsParams);
 
 const UNIT_MAP = new Map(UNITS.map((unit) => [unit.id, unit]));
 const VALID_DIFFICULTIES = new Set(['relaxed', 'standard', 'hero', 'easy', 'normal', 'hard']);
+const VALID_GAME_MODES = new Set(['classic', 'endless', 'blitz']);
+const VALID_WEAPONS = new Set(['blaster', 'boomerang', 'lightning', 'frost_wand']);
 
 let memoryFallbackRaw = null;
 
@@ -142,12 +144,22 @@ function ensureProfileShape(raw) {
   const rawUnitScope = String(safe.unitScope || 'all');
   const unitScope = rawUnitScope === 'all' || UNIT_MAP.has(rawUnitScope) ? rawUnitScope : 'all';
 
+  const rawGameMode = String(safe.gameMode || 'classic');
+  const gameMode = VALID_GAME_MODES.has(rawGameMode) ? rawGameMode : 'classic';
+
+  const rawWeaponId = String(safe.weaponId || 'blaster');
+  const weaponId = VALID_WEAPONS.has(rawWeaponId) ? rawWeaponId : 'blaster';
+
   return {
-    version: 1,
+    version: 2,
     xp: Math.max(0, Math.floor(Number(safe.xp) || 0)),
     coins: Math.max(0, Math.floor(Number(safe.coins) || 0)),
     difficulty,
     unitScope,
+    gameMode,
+    weaponId,
+    bestEndlessWave: Math.max(0, Math.floor(Number(safe.bestEndlessWave) || 0)),
+    bestBlitzScore: Math.max(0, Math.floor(Number(safe.bestBlitzScore) || 0)),
     soundMuted: Boolean(safe.soundMuted),
     bgmOn: Boolean(safe.bgmOn),
     bestStars: Math.max(0, Math.min(3, Math.floor(Number(safe.bestStars) || 0))),
@@ -425,7 +437,10 @@ export function clearWrongWords() {
 
 export function recordRunSummary({
   victory = false,
+  mode = 'classic',
   dayReached = 1,
+  waveReached = 0,
+  blitzScore = 0,
   kills = 0,
   wordsCollected = 0,
   wrongWordIds = [],
@@ -435,19 +450,27 @@ export function recordRunSummary({
 } = {}) {
   const profile = loadProfile();
   const safeDays = Math.max(1, Math.floor(Number(dayReached) || 1));
+  const safeWave = Math.max(0, Math.floor(Number(waveReached) || 0));
+  const safeBlitz = Math.max(0, Math.floor(Number(blitzScore) || 0));
   const safeKills = Math.max(0, Math.floor(Number(kills) || 0));
   const safeWords = Math.max(0, Math.floor(Number(wordsCollected) || 0));
   const clampedStars = victory ? Math.max(1, Math.min(3, Math.round(Number(stars) || 1))) : 0;
 
   const earnedXp = Number.isFinite(xp)
     ? Math.max(0, Math.floor(xp))
-    : Math.max(10, safeKills * 4 + safeWords * 15 + safeDays * 20 + (victory ? 60 : 0) + clampedStars * 20);
+    : Math.max(10, safeKills * 4 + safeWords * 15 + safeDays * 20 + safeWave * 18 + (victory ? 60 : 0) + clampedStars * 20);
   const earnedCoins = Number.isFinite(coins)
     ? Math.max(0, Math.floor(coins))
-    : Math.max(5, safeKills * 2 + safeWords * 8 + safeDays * 10 + (victory ? 40 : 0) + clampedStars * 15);
+    : Math.max(5, safeKills * 2 + safeWords * 8 + safeDays * 10 + safeWave * 10 + (victory ? 40 : 0) + clampedStars * 15);
 
   profile.xp += earnedXp;
   profile.coins += earnedCoins;
+
+  if (mode === 'endless') {
+    profile.bestEndlessWave = Math.max(profile.bestEndlessWave || 0, safeWave || safeDays);
+  } else if (mode === 'blitz') {
+    profile.bestBlitzScore = Math.max(profile.bestBlitzScore || 0, safeBlitz);
+  }
 
   if (victory) {
     profile.clearedRuns += 1;
@@ -458,7 +481,10 @@ export function recordRunSummary({
 
   return {
     victory: Boolean(victory),
+    mode,
     dayReached: safeDays,
+    waveReached: safeWave,
+    blitzScore: safeBlitz,
     kills: safeKills,
     wordsCollected: safeWords,
     wrongWordIds: Array.isArray(wrongWordIds) ? [...wrongWordIds] : [],
@@ -469,6 +495,8 @@ export function recordRunSummary({
     coins: profile.coins,
     clearedRuns: profile.clearedRuns,
     bestStars: profile.bestStars,
+    bestEndlessWave: profile.bestEndlessWave,
+    bestBlitzScore: profile.bestBlitzScore,
   };
 }
 
@@ -498,6 +526,8 @@ export function getStats() {
     accuracy,
     wrongCount: profile.wrongIds.length,
     bestStars: profile.bestStars,
+    bestEndlessWave: profile.bestEndlessWave || 0,
+    bestBlitzScore: profile.bestBlitzScore || 0,
     clearedRuns: profile.clearedRuns,
     xp: profile.xp,
     coins: profile.coins,

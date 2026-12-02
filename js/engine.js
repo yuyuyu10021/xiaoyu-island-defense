@@ -1,8 +1,20 @@
-// 《小鱼岛守卫战 · Word Knight》俯视角动作塔防引擎（纯 ESM）
-// 涵盖：资源预加载与 Switch 卡通矢量兜底、1:1 等比自适应画布、Y-Sorting、
-// 元气骑士自动索敌/近战月牙斩/前滚翻/彩虹潮汐大招、白天学词悬赏、8基座建造升级附魔、夜晚 Boids 绕障怪潮与第3夜Boss战
+// 《小鱼岛守卫战 · Word Knight》v2.0 俯视角动作塔防引擎（纯 ESM）
+// 涵盖：
+// - 60 FPS 极速渲染管线：2400×1600 离屏地形烘焙 + 128×128 预烘焙暖金光晕 + 零滤镜叠加 + 智能 DPR 封顶 + 视口外裁剪
+// - 活体弹性动画：Squash & Stretch 弹簧形变、跑动脚底白尘、炮塔实时旋转瞄准/后坐力、风车扇叶旋转产金、寒冰浮晶
+// - 4 把差异化主角武器（blaster / boomerang / lightning / frost_wand）+ 12 张肉鸽三选一词条 + 小鱼无人机
+// - 8 基座建造/升级/Lv3 双分支进化（Q键或指定 branchId）/ X 键 70% 退还拆除 + 阳光风车
+// - 夜间空投「单词金宝箱」三大惊喜奖励 + 3 大完整模式（classic / endless / blitz）
 
-import { WORLD_CONFIG, DIFFICULTIES, BUILDINGS, BUILD_PADS, ENEMY_ARCHETYPES } from '../data/catalog.js';
+import {
+  WORLD_CONFIG,
+  DIFFICULTIES,
+  HERO_WEAPONS,
+  PERK_POOL,
+  BUILDINGS,
+  BUILD_PADS,
+  ENEMY_ARCHETYPES,
+} from '../data/catalog.js';
 
 const FALLBACK_WORDS = [
   { id: 'fb-ruler', en: 'ruler', zh: '尺子', tricky: 'u', unitId: 'g3s1-u1' },
@@ -18,6 +30,8 @@ const FALLBACK_WORDS = [
 ];
 
 const INK_PALETTE = ['#38BDF8', '#F97316', '#84CC16', '#A78BFA', '#FB7185', '#FACC15'];
+const WEAPON_MAP = new Map(HERO_WEAPONS.map((w) => [w.id, w]));
+const PERK_MAP = new Map(PERK_POOL.map((p) => [p.id, p]));
 
 function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
@@ -52,11 +66,46 @@ function drawRoundedRectPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+function applySquash(ent, sx, sy, tilt = 0) {
+  if (!ent) return;
+  ent.squashX = sx;
+  ent.squashY = sy;
+  if (typeof tilt === 'number') ent.tilt = tilt;
+}
+
+function decaySquash(ent, dt) {
+  if (!ent) return;
+  const k = Math.min(1, dt * 14);
+  ent.squashX = (ent.squashX ?? 1) + (1 - (ent.squashX ?? 1)) * k;
+  ent.squashY = (ent.squashY ?? 1) + (1 - (ent.squashY ?? 1)) * k;
+  ent.tilt = (ent.tilt ?? 0) + (0 - (ent.tilt ?? 0)) * Math.min(1, dt * 12);
+}
+
 export function createGameEngine({ canvas, memory, audio, input, callbacks = {} }) {
   if (!canvas) {
     throw new Error('createGameEngine requires a canvas element');
   }
   const ctx = canvas.getContext('2d');
+
+  // ---------- 0. 离屏画布工具（地形烘焙 & 128×128 暖金光晕） ----------
+  function createOffscreenCanvas(w, h) {
+    let c = null;
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      c = document.createElement('canvas');
+    } else if (canvas.ownerDocument && typeof canvas.ownerDocument.createElement === 'function') {
+      c = canvas.ownerDocument.createElement('canvas');
+    } else if (typeof OffscreenCanvas !== 'undefined') {
+      c = new OffscreenCanvas(w, h);
+    }
+    if (!c) return null;
+    c.width = w;
+    c.height = h;
+    return c;
+  }
+
+  let terrainCanvas = null;
+  let terrainReady = false;
+  let warmGlowCanvas = null;
 
   // ---------- 1. 资源预加载与容错 ----------
   const assets = {
@@ -77,6 +126,9 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
 
   function loadImage(src, onLoaded) {
     totalAssetCount += 1;
+    if (typeof Image === 'undefined') {
+      return { _failed: true, complete: false, naturalWidth: 0, src };
+    }
     const img = new Image();
     img._failed = false;
     img.onload = () => {
@@ -103,10 +155,11 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
   assets.heroPortrait = loadImage('assets/sprites/hero/portrait.png');
   assets.grassTile = loadImage('assets/bg/island-grass-tile.jpg', (img) => {
     try {
-      assets.grassPattern = ctx.createPattern(img, 'repeat');
+      assets.grassPattern = ctx?.createPattern?.(img, 'repeat') || null;
     } catch {
       assets.grassPattern = null;
     }
+    bakeIslandTerrain();
   });
 
   // ---------- 2. 视口 Resize 与 1:1 相机 ----------
@@ -118,19 +171,36 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
   let camY = WORLD_CONFIG.baseY;
   let shakeMag = 0;
 
+  // 当前帧视口世界边界（用于视口外裁剪）
+  let vpLeft = 0;
+  let vpRight = WORLD_CONFIG.width;
+  let vpTop = 0;
+  let vpBottom = WORLD_CONFIG.height;
+
+  function isInViewport(wx, wy, margin = 120) {
+    return (
+      wx >= vpLeft - margin &&
+      wx <= vpRight + margin &&
+      wy >= vpTop - margin &&
+      wy <= vpBottom + margin
+    );
+  }
+
   function resize() {
     const host = canvas.parentElement || canvas;
     const cw = host.clientWidth || canvas.clientWidth;
     const ch = host.clientHeight || canvas.clientHeight;
     if (cw <= 0 || ch <= 0) return;
 
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const rawDpr = (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1;
+    // 大屏桌面封顶 1.25 防 4K 渲染爆炸，中小屏保留 <= 2
+    dpr = cw * ch > 900000 ? Math.min(rawDpr, 1.25) : Math.min(rawDpr, 2);
     viewW = cw;
     viewH = ch;
     canvas.width = Math.round(cw * dpr);
     canvas.height = Math.round(ch * dpr);
 
-    // 严格 1:1 等比缩放：桌面/iPad 原生 1:1，小屏竖屏适当缩小视野缩放保证看清周围且零压扁
+    // 严格 1:1 等比缩放：桌面/iPad 原生 1:1，小屏竖屏适当缩小视野保证看清周围且零压扁
     const minDim = Math.min(viewW, viewH);
     camZoom = minDim >= 680 ? 1 : Math.max(0.58, minDim / 680);
   }
@@ -140,10 +210,12 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     resizeObserver = new ResizeObserver(() => resize());
     resizeObserver.observe(canvas.parentElement || canvas);
   }
-  window.addEventListener('resize', resize);
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('resize', resize);
+  }
   resize();
 
-  // ---------- 3. 静态海岛地形装饰 ----------
+  // ---------- 3. 静态海岛地形装饰 + 离屏地形烘焙 + 暖金光晕烘焙 ----------
   const decorFlowers = [];
   const decorProps = [];
   (function initIslandDecor() {
@@ -169,7 +241,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       });
     }
 
-    // 外围生态装饰物（避开基地、8 基座和主通路）
     for (let i = 0; i < 22; i++) {
       const angle = (i / 22) * Math.PI * 2 + 0.15;
       const rx = 740 + (i % 3) * 140;
@@ -179,11 +250,160 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       decorProps.push({
         x: px,
         y: py,
-        spriteIdx: i % 2 === 0 ? 0 : 2, // 仅使用常态树 props-1 与常态水晶 props-3
+        spriteIdx: i % 2 === 0 ? 0 : 2,
         scale: 0.9 + (i % 3) * 0.12,
       });
     }
   })();
+
+  function bakeIslandTerrain() {
+    const w = WORLD_CONFIG.width;
+    const h = WORLD_CONFIG.height;
+    const m = WORLD_CONFIG.coastMargin;
+    if (!terrainCanvas) {
+      terrainCanvas = createOffscreenCanvas(w, h);
+    }
+    if (!terrainCanvas) {
+      terrainReady = false;
+      return false;
+    }
+    const tctx = terrainCanvas.getContext?.('2d');
+    if (!tctx) {
+      terrainReady = false;
+      return false;
+    }
+
+    // 1. 晴空海面静态渐变
+    const seaGrad = tctx.createLinearGradient?.(0, 0, 0, h);
+    if (seaGrad) {
+      seaGrad.addColorStop(0, '#38BDF8');
+      seaGrad.addColorStop(0.5, '#0EA5E9');
+      seaGrad.addColorStop(1, '#0284C7');
+      tctx.fillStyle = seaGrad;
+    } else {
+      tctx.fillStyle = '#0EA5E9';
+    }
+    tctx.fillRect(0, 0, w, h);
+
+    // 2. 海岸浅白浪花底边
+    drawRoundedRectPath(tctx, m - 14, m - 14, w - (m - 14) * 2, h - (m - 14) * 2, 190);
+    tctx.fillStyle = 'rgba(240, 249, 255, 0.78)';
+    tctx.fill();
+
+    // 3. 金色沙滩
+    drawRoundedRectPath(tctx, m, m, w - m * 2, h - m * 2, 175);
+    tctx.fillStyle = '#FDE68A';
+    tctx.fill();
+    tctx.lineWidth = 4;
+    tctx.strokeStyle = '#F59E0B';
+    tctx.stroke();
+
+    // 4. 内圈绿草地（tile 贴图或格纹草地兜底）
+    const gm = m + 42;
+    tctx.save();
+    drawRoundedRectPath(tctx, gm, gm, w - gm * 2, h - gm * 2, 145);
+    tctx.clip();
+    if (assets.grassPattern) {
+      tctx.fillStyle = assets.grassPattern;
+      tctx.fillRect(gm, gm, w - gm * 2, h - gm * 2);
+    } else {
+      tctx.fillStyle = '#7ED957';
+      tctx.fillRect(gm, gm, w - gm * 2, h - gm * 2);
+      tctx.fillStyle = 'rgba(132, 204, 22, 0.32)';
+      for (let gx = gm; gx < w - gm; gx += 120) {
+        for (let gy = gm; gy < h - gm; gy += 120) {
+          if (((gx + gy) / 120) % 2 === 0) {
+            tctx.fillRect(gx, gy, 120, 120);
+          }
+        }
+      }
+    }
+    tctx.restore();
+
+    drawRoundedRectPath(tctx, gm, gm, w - gm * 2, h - gm * 2, 145);
+    tctx.lineWidth = 3;
+    tctx.strokeStyle = '#65A30D';
+    tctx.stroke();
+
+    // 5. 95 朵小花静态烘焙
+    for (const fl of decorFlowers) {
+      tctx.fillStyle = fl.color;
+      tctx.beginPath();
+      tctx.arc(fl.x, fl.y, fl.size, 0, Math.PI * 2);
+      tctx.fill();
+      tctx.fillStyle = '#F59E0B';
+      tctx.beginPath();
+      tctx.arc(fl.x, fl.y, fl.size * 0.38, 0, Math.PI * 2);
+      tctx.fill();
+    }
+
+    // 6. 8 条温暖砂石小路
+    tctx.save();
+    tctx.lineCap = 'round';
+    tctx.strokeStyle = '#F59E0B';
+    tctx.lineWidth = 42;
+    for (const pad of BUILD_PADS) {
+      tctx.beginPath();
+      tctx.moveTo(WORLD_CONFIG.baseX, WORLD_CONFIG.baseY);
+      tctx.lineTo(pad.x, pad.y);
+      tctx.stroke();
+    }
+    tctx.strokeStyle = '#FEF3C7';
+    tctx.lineWidth = 34;
+    for (const pad of BUILD_PADS) {
+      tctx.beginPath();
+      tctx.moveTo(WORLD_CONFIG.baseX, WORLD_CONFIG.baseY);
+      tctx.lineTo(pad.x, pad.y);
+      tctx.stroke();
+    }
+    tctx.restore();
+
+    // 7. 中央圆形石板基地广场
+    tctx.save();
+    tctx.beginPath();
+    tctx.arc(WORLD_CONFIG.baseX, WORLD_CONFIG.baseY, 165, 0, Math.PI * 2);
+    tctx.fillStyle = '#FEF3C7';
+    tctx.fill();
+    tctx.lineWidth = 5;
+    tctx.strokeStyle = '#D97706';
+    tctx.stroke();
+
+    tctx.beginPath();
+    tctx.arc(WORLD_CONFIG.baseX, WORLD_CONFIG.baseY, 126, 0, Math.PI * 2);
+    tctx.strokeStyle = 'rgba(217, 119, 6, 0.35)';
+    tctx.lineWidth = 3;
+    tctx.setLineDash?.([16, 12]);
+    tctx.stroke();
+    tctx.restore();
+
+    terrainReady = true;
+    return true;
+  }
+
+  function bakeWarmGlow() {
+    if (warmGlowCanvas) return;
+    warmGlowCanvas = createOffscreenCanvas(128, 128);
+    const gctx = warmGlowCanvas?.getContext?.('2d');
+    if (!gctx) {
+      warmGlowCanvas = null;
+      return;
+    }
+    const g = gctx.createRadialGradient?.(64, 64, 6, 64, 64, 64);
+    if (g) {
+      g.addColorStop(0, 'rgba(255, 224, 130, 1)');
+      g.addColorStop(0.55, 'rgba(255, 224, 130, 0.38)');
+      g.addColorStop(1, 'rgba(255, 224, 130, 0)');
+      gctx.fillStyle = g;
+    } else {
+      gctx.fillStyle = 'rgba(255, 224, 130, 0.45)';
+    }
+    gctx.beginPath();
+    gctx.arc(64, 64, 64, 0, Math.PI * 2);
+    gctx.fill();
+  }
+
+  bakeIslandTerrain();
+  bakeWarmGlow();
 
   // ---------- 4. 游戏核心状态 ----------
   let rafId = 0;
@@ -195,14 +415,18 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
   let hitstopTimer = 0;
   let hudSyncTimer = 0;
   let nightAlpha = 0;
+  let avgFrameMs = 16.67;
 
   let currentDiff = DIFFICULTIES.standard;
   let currentOpts = {};
+  let currentMode = 'classic'; // 'classic' | 'endless' | 'blitz'
+  let currentWeaponId = 'blaster';
   let nextEntityId = 1;
 
   const state = {
     day: 1,
-    phase: 'day', // 'day' | 'night' | 'victory' | 'defeat'
+    wave: 1,
+    phase: 'day', // 'day' | 'night' | 'blitz' | 'victory' | 'defeat'
     phaseTimer: 45,
     wood: 20,
     crystal: 15,
@@ -211,10 +435,17 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     ultCharge: 0,
     wordsLearnedCount: 0,
     buildingsBuilt: 0,
+    kills: 0,
+    blitzScore: 0,
     recentMasteredWord: '',
     bountyWord: null,
     recentWordIds: [],
     lastPadSignature: '',
+    activePerks: {},
+    pendingPerkChoices: null,
+    perkAnswerCounter: 0,
+    vampKillCounter: 0,
+    towerOverdriveTimer: 0,
   };
 
   const base = {
@@ -224,6 +455,9 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     hp: WORLD_CONFIG.baseMaxHp,
     maxHp: WORLD_CONFIG.baseMaxHp,
     flashTimer: 0,
+    squashX: 1,
+    squashY: 1,
+    tilt: 0,
   };
 
   const hero = {
@@ -232,7 +466,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     radius: WORLD_CONFIG.heroRadius,
     hp: WORLD_CONFIG.heroMaxHp,
     maxHp: WORLD_CONFIG.heroMaxHp,
-    facing: 1, // 1 right, -1 left
+    facing: 1,
     aimAngle: 0,
     moving: false,
     animTime: 0,
@@ -247,17 +481,25 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     isDead: false,
     respawnTimer: 0,
     afterimages: [],
+    squashX: 1,
+    squashY: 1,
+    tilt: 0,
+    dustTimer: 0,
   };
 
   let pads = BUILD_PADS.map((pad) => ({ pad, building: null }));
   let activePad = null;
   let lockedTarget = null;
   let dayTargets = [];
+  let wordCrates = [];
   let enemies = [];
+  let fishDrones = [];
   let lootDrops = [];
   let projectiles = [];
   let slashArcs = [];
   let shockwaves = [];
+  let lightningArcs = [];
+  let laserBeams = [];
   let particles = [];
   let popups = [];
 
@@ -267,43 +509,159 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     spawnedCount: 0,
     bossSpawned: false,
     bossDefeated: false,
+    crateTimer: 4.5,
   };
+
+  // ---------- 4.5 肉鸽词条与武器查询工具 ----------
+  function getPerkStack(perkId) {
+    return state.activePerks[perkId] || 0;
+  }
+
+  function getWeaponConfig() {
+    return WEAPON_MAP.get(currentWeaponId) || HERO_WEAPONS[0];
+  }
+
+  function syncFishDrones() {
+    const targetCount = getPerkStack('fish_drone');
+    while (fishDrones.length < targetCount) {
+      fishDrones.push({
+        id: nextEntityId++,
+        angleOffset: (fishDrones.length / Math.max(1, targetCount)) * Math.PI * 2,
+        x: hero.x + 52,
+        y: hero.y,
+        cooldown: 0.25 + fishDrones.length * 0.2,
+        squashX: 1,
+        squashY: 1,
+        tilt: 0,
+      });
+    }
+    if (fishDrones.length > targetCount) {
+      fishDrones.length = targetCount;
+    }
+    for (let i = 0; i < fishDrones.length; i++) {
+      fishDrones[i].angleOffset = (i / Math.max(1, fishDrones.length)) * Math.PI * 2;
+    }
+  }
+
+  function recomputeBaseAndWallHp(prevThornStack, newThornStack) {
+    const prevMult = 1 + 0.25 * prevThornStack;
+    const newMult = 1 + 0.25 * newThornStack;
+    const newBaseMax = Math.round(WORLD_CONFIG.baseMaxHp * newMult);
+    const baseDelta = Math.max(0, newBaseMax - base.maxHp);
+    base.maxHp = newBaseMax;
+    base.hp = Math.min(base.maxHp, base.hp + baseDelta);
+
+    for (const slot of pads) {
+      const b = slot.building;
+      if (!b || b.type !== 'wall') continue;
+      const rawLvHp = BUILDINGS.wall.levels[b.level - 1].hp;
+      const targetMax = Math.round(rawLvHp * newMult);
+      const delta = Math.max(0, targetMax - b.maxHp);
+      b.maxHp = targetMax;
+      b.hp = Math.min(b.maxHp, b.hp + delta);
+    }
+    void prevMult;
+  }
+
+  function drawPerkChoices() {
+    const eligible = PERK_POOL.filter((p) => getPerkStack(p.id) < p.maxStack);
+    if (eligible.length === 0) return [];
+    const copy = [...eligible];
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy.slice(0, 3).map((p) => ({
+      ...p,
+      currentStack: getPerkStack(p.id),
+      nextStack: getPerkStack(p.id) + 1,
+    }));
+  }
+
+  function triggerPerkChoice(reason = 'words') {
+    if (!running || state.phase === 'victory' || state.phase === 'defeat') return false;
+    if (state.pendingPerkChoices && state.pendingPerkChoices.length > 0) return false;
+    const choices = drawPerkChoices();
+    if (choices.length === 0) return false;
+    state.pendingPerkChoices = choices;
+    paused = true;
+    callbacks.onPerkChoice?.({ choices, reason });
+    emitStateChange(true);
+    return true;
+  }
+
+  function selectPerk(perkId) {
+    const cfg = PERK_MAP.get(perkId);
+    if (!cfg) return false;
+    const prevStack = getPerkStack(perkId);
+    if (prevStack >= cfg.maxStack) {
+      state.pendingPerkChoices = null;
+      paused = false;
+      emitStateChange(true);
+      return false;
+    }
+
+    const nextStack = prevStack + 1;
+    state.activePerks[perkId] = nextStack;
+    state.pendingPerkChoices = null;
+
+    if (perkId === 'fish_drone') {
+      syncFishDrones();
+    } else if (perkId === 'thorn_wall') {
+      recomputeBaseAndWallHp(prevStack, nextStack);
+    }
+
+    try {
+      audio?.playActionSfx?.('perk');
+    } catch {
+      safeSfx('success', { volume: 0.75 });
+    }
+    spawnParticles(hero.x, hero.y - 10, 22, [cfg.color, '#FFC312', '#FFFFFF'], 80, 240, 5.5);
+    spawnPopup(hero.x, hero.y - 54, `${cfg.icon} ${cfg.name} Lv.${nextStack}!`, cfg.color || '#FFC312', 1.25);
+    applySquash(hero, 0.84, 1.22);
+
+    paused = false;
+    updateActivePad(true);
+    emitStateChange(true);
+    return true;
+  }
 
   // ---------- 5. 词库读取与悬赏抽取 ----------
   function getWordPool() {
-    if (Array.isArray(currentOpts.words) && currentOpts.words.length >= 3) {
+    if (Array.isArray(currentOpts.words) && currentOpts.words.length >= 4) {
       return currentOpts.words;
     }
     try {
       if (typeof memory?.getAllWords === 'function') {
         const list = memory.getAllWords(currentOpts.packId);
-        if (Array.isArray(list) && list.length >= 3) return list;
+        if (Array.isArray(list) && list.length >= 4) return list;
       }
       if (typeof memory?.getWords === 'function') {
         const list = memory.getWords(currentOpts.packId);
-        if (Array.isArray(list) && list.length >= 3) return list;
+        if (Array.isArray(list) && list.length >= 4) return list;
       }
       if (typeof memory?.selectRoundWords === 'function') {
         const list = memory.selectRoundWords(currentOpts.unitId || null, 45);
-        if (Array.isArray(list) && list.length >= 3) return list;
+        if (Array.isArray(list) && list.length >= 4) return list;
       }
-      if (Array.isArray(memory?.words) && memory.words.length >= 3) {
+      if (Array.isArray(memory?.words) && memory.words.length >= 4) {
         return memory.words;
       }
     } catch {
-      // 忽略外部 memory 读取异常，退回兜底词表
+      // 忽略外部 memory 读取异常
     }
     return FALLBACK_WORDS;
   }
 
-  function pickBountySet() {
+  function pickBountySet(distractorCount = 2) {
+    const count = Math.max(1, distractorCount);
     if (typeof memory?.pickBountyWord === 'function' && typeof memory?.pickDistractors === 'function') {
       try {
         const chosen = memory.pickBountyWord(currentOpts.unitScope || 'all', state.recentWordIds);
         if (chosen && chosen.id && chosen.en) {
-          const distractors = memory.pickDistractors(chosen, 2, currentOpts.unitScope || 'all');
-          if (Array.isArray(distractors) && distractors.length >= 2) {
-            return { bountyWord: chosen, distractors };
+          const distractors = memory.pickDistractors(chosen, count, currentOpts.unitScope || 'all');
+          if (Array.isArray(distractors) && distractors.length >= count) {
+            return { bountyWord: chosen, distractors: distractors.slice(0, count) };
           }
         }
       } catch {
@@ -314,8 +672,8 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     if (typeof memory?.pickBountySet === 'function') {
       try {
         const res = memory.pickBountySet(state.recentWordIds);
-        if (res && res.bountyWord && Array.isArray(res.distractors) && res.distractors.length >= 2) {
-          return res;
+        if (res && res.bountyWord && Array.isArray(res.distractors) && res.distractors.length >= count) {
+          return { bountyWord: res.bountyWord, distractors: res.distractors.slice(0, count) };
         }
       } catch {
         // fallback below
@@ -325,9 +683,8 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     const pool = getWordPool();
     const recentSet = new Set(state.recentWordIds);
     const candidates = pool.filter((w) => w && w.en && !recentSet.has(w.id));
-    const usable = candidates.length >= 3 ? candidates : pool;
+    const usable = candidates.length >= count + 1 ? candidates : pool;
 
-    // 优先 FSRS 待复习/错词
     const scored = usable.map((w) => {
       let priority = Math.random() * 2;
       try {
@@ -350,7 +707,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     const others = pool.filter(
       (w) => w && w.en && w.id !== chosen.id && w.en.toLowerCase() !== chosen.en.toLowerCase(),
     );
-    // 优先同单元或相近字母长度作为易混干扰项
     others.sort((a, b) => {
       const aSame = a.unitId === chosen.unitId ? -3 : 0;
       const bSame = b.unitId === chosen.unitId ? -3 : 0;
@@ -359,9 +715,10 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       return (aSame + aLen + Math.random() * 2) - (bSame + bLen + Math.random() * 2);
     });
 
-    const distractors = others.slice(0, 2);
-    while (distractors.length < 2) {
-      distractors.push(FALLBACK_WORDS[(distractors.length + 3) % FALLBACK_WORDS.length]);
+    const distractors = others.slice(0, count);
+    while (distractors.length < count) {
+      const fb = FALLBACK_WORDS[(distractors.length + 3) % FALLBACK_WORDS.length];
+      distractors.push(fb.id === chosen.id ? FALLBACK_WORDS[0] : fb);
     }
 
     return { bountyWord: chosen, distractors };
@@ -377,48 +734,51 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
 
   function spawnDayTargetsForBounty() {
     dayTargets = [];
-    const { bountyWord, distractors } = pickBountySet();
+    const isBlitz = currentMode === 'blitz';
+    const targetTotal = isBlitz ? 4 : WORLD_CONFIG.dayTargetCount;
+    const { bountyWord, distractors } = pickBountySet(targetTotal - 1);
     state.bountyWord = bountyWord;
     state.recentWordIds.push(bountyWord.id);
     if (state.recentWordIds.length > 8) state.recentWordIds.shift();
 
-    const kinds = ['tree', 'crystal', 'word_slime'];
-    // 随机打乱正确/干扰槽位
-    const entries = [
-      { word: bountyWord, isCorrect: true },
-      { word: distractors[0], isCorrect: false },
-      { word: distractors[1], isCorrect: false },
-    ];
+    const kinds = isBlitz
+      ? ['word_slime', 'word_slime', 'word_slime', 'word_slime']
+      : ['tree', 'crystal', 'word_slime'];
+
+    const entries = [{ word: bountyWord, isCorrect: true }];
+    for (let i = 0; i < targetTotal - 1; i++) {
+      entries.push({ word: distractors[i], isCorrect: false });
+    }
     for (let i = entries.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [entries[i], entries[j]] = [entries[j], entries[i]];
     }
 
     const baseAngle = randRange(0, Math.PI * 2);
-    for (let i = 0; i < WORLD_CONFIG.dayTargetCount; i++) {
+    for (let i = 0; i < targetTotal; i++) {
       const entry = entries[i % entries.length];
-      const kind = kinds[(i + state.wordsLearnedCount) % kinds.length];
+      const kind = isBlitz ? 'word_slime' : kinds[(i + state.wordsLearnedCount) % kinds.length];
 
-      // 分布在中圈/外圈（距离基地 290~540px），彼此间隔 >= 230px，远离基地核心且不过远
       let tx = WORLD_CONFIG.baseX;
       let ty = WORLD_CONFIG.baseY;
-      for (let attempt = 0; attempt < 24; attempt++) {
-        const ang = baseAngle + i * ((Math.PI * 2) / 3) + randRange(-0.38, 0.38);
-        const dist = randRange(310, 540);
+      for (let attempt = 0; attempt < 26; attempt++) {
+        const ang = baseAngle + i * ((Math.PI * 2) / targetTotal) + randRange(-0.34, 0.34);
+        const dist = isBlitz ? randRange(240, 440) : randRange(310, 540);
         const clamped = clampToIsland(
           WORLD_CONFIG.baseX + Math.cos(ang) * dist,
           WORLD_CONFIG.baseY + Math.sin(ang) * dist,
           65,
         );
-        const tooCloseToBase = dist2(clamped.x, clamped.y, WORLD_CONFIG.baseX, WORLD_CONFIG.baseY) < 260 * 260;
-        const tooCloseToHero = dist2(clamped.x, clamped.y, hero.x, hero.y) < 150 * 150;
-        const tooCloseToPad = pads.some((p) => dist2(clamped.x, clamped.y, p.pad.x, p.pad.y) < 95 * 95);
-        const tooCloseToOther = dayTargets.some((t) => dist2(clamped.x, clamped.y, t.x, t.y) < 230 * 230);
+        const tooCloseToBase = dist2(clamped.x, clamped.y, WORLD_CONFIG.baseX, WORLD_CONFIG.baseY) < (isBlitz ? 200 * 200 : 260 * 260);
+        const tooCloseToHero = dist2(clamped.x, clamped.y, hero.x, hero.y) < 135 * 135;
+        const tooCloseToPad = !isBlitz && pads.some((p) => dist2(clamped.x, clamped.y, p.pad.x, p.pad.y) < 95 * 95);
+        const tooCloseToOther = dayTargets.some((t) => dist2(clamped.x, clamped.y, t.x, t.y) < 210 * 210);
         tx = clamped.x;
         ty = clamped.y;
         if (!tooCloseToBase && !tooCloseToHero && !tooCloseToPad && !tooCloseToOther) break;
       }
 
+      const targetHp = isBlitz ? (entry.isCorrect ? 34 : 28) : entry.isCorrect ? 42 : 34;
       dayTargets.push({
         id: nextEntityId++,
         kind,
@@ -427,15 +787,19 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         anchorX: tx,
         anchorY: ty,
         wanderAngle: randRange(0, Math.PI * 2),
+        wanderSpeed: isBlitz ? randRange(1.8, 2.5) : 1.1,
         facing: tx >= hero.x ? -1 : 1,
         radius: kind === 'word_slime' ? 28 : 34,
-        hp: entry.isCorrect ? 42 : 34,
-        maxHp: entry.isCorrect ? 42 : 34,
+        hp: targetHp,
+        maxHp: targetHp,
         word: entry.word,
         isCorrect: entry.isCorrect,
         flashTimer: 0,
         stunTimer: 0,
         wobbleTimer: 0,
+        squashX: 1,
+        squashY: 1,
+        tilt: 0,
       });
     }
 
@@ -443,8 +807,65 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     emitStateChange(true);
   }
 
+  function spawnNightWordCrates() {
+    wordCrates = [];
+    const { bountyWord, distractors } = pickBountySet(1);
+    state.bountyWord = bountyWord;
+    state.recentWordIds.push(bountyWord.id);
+    if (state.recentWordIds.length > 8) state.recentWordIds.shift();
+
+    const entries = [
+      { word: bountyWord, isCorrect: true },
+      { word: distractors[0], isCorrect: false },
+    ];
+    if (Math.random() < 0.5) entries.reverse();
+
+    const baseAngle = randRange(0, Math.PI * 2);
+    for (let i = 0; i < 2; i++) {
+      let cx = base.x;
+      let cy = base.y;
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const ang = baseAngle + i * Math.PI + randRange(-0.5, 0.5);
+        const dist = randRange(235, 420);
+        const cl = clampToIsland(base.x + Math.cos(ang) * dist, base.y + Math.sin(ang) * dist, 60);
+        const tooCloseToBase = dist2(cl.x, cl.y, base.x, base.y) < 205 * 205;
+        const tooCloseToHero = dist2(cl.x, cl.y, hero.x, hero.y) < 120 * 120;
+        const tooCloseToPad = pads.some((p) => dist2(cl.x, cl.y, p.pad.x, p.pad.y) < 85 * 85);
+        const tooCloseToOther = wordCrates.some((c) => dist2(cl.x, cl.y, c.x, c.y) < 200 * 200);
+        cx = cl.x;
+        cy = cl.y;
+        if (!tooCloseToBase && !tooCloseToHero && !tooCloseToPad && !tooCloseToOther) break;
+      }
+
+      const ent = entries[i];
+      wordCrates.push({
+        id: nextEntityId++,
+        x: cx,
+        y: cy,
+        radius: 30,
+        hp: ent.isCorrect ? 36 : 30,
+        maxHp: ent.isCorrect ? 36 : 30,
+        word: ent.word,
+        isCorrect: ent.isCorrect,
+        flashTimer: 0,
+        stunTimer: 0,
+        bobPhase: randRange(0, Math.PI * 2),
+        squashX: 0.78,
+        squashY: 1.28,
+        tilt: 0,
+      });
+    }
+
+    spawnPopup(base.x, base.y - 108, '🎁 单词金宝箱空投!', '#FFC312', 1.2);
+    callbacks.onBountyChange?.(bountyWord);
+    emitStateChange(true);
+  }
+
   // ---------- 6. 特效、飘字与音效助手 ----------
   function spawnParticles(x, y, count, colors = INK_PALETTE, speedMin = 60, speedMax = 210, radius = 5) {
+    if (particles.length > 260) {
+      particles.splice(0, Math.min(particles.length - 200, count));
+    }
     for (let i = 0; i < count; i++) {
       const ang = randRange(0, Math.PI * 2);
       const spd = randRange(speedMin, speedMax);
@@ -463,6 +884,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
   }
 
   function spawnPopup(x, y, text, color = '#FFFFFF', scale = 1) {
+    if (popups.length > 42) popups.shift();
     popups.push({
       x,
       y,
@@ -481,7 +903,9 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
 
   function playPickupAudio() {
     try {
-      if (typeof audio?.playPickup === 'function') {
+      if (typeof audio?.playActionSfx === 'function') {
+        audio.playActionSfx('pickup');
+      } else if (typeof audio?.playPickup === 'function') {
         audio.playPickup();
       } else {
         audio?.playSfx?.('success', { volume: 0.45, rate: 1.35 });
@@ -513,10 +937,19 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     }
   }
 
-  // ---------- 7. 白天目标结算（正确/错误） ----------
+  function safeActionSfx(kind) {
+    try {
+      audio?.playActionSfx?.(kind);
+    } catch {
+      // ignore
+    }
+  }
+
+  // ---------- 7. 词靶与金宝箱结算 ----------
   function spawnLootBurst(x, y, woodTotal, crystalTotal) {
-    const woodOrbs = Math.max(2, Math.min(5, Math.ceil(woodTotal / 3)));
-    const crystalOrbs = Math.max(2, Math.min(4, Math.ceil(crystalTotal / 3)));
+    if (currentMode === 'blitz') return; // 突袭模式专注割草找词与积分
+    const woodOrbs = Math.max(1, Math.min(5, Math.ceil(woodTotal / 3)));
+    const crystalOrbs = Math.max(1, Math.min(4, Math.ceil(crystalTotal / 3)));
 
     const splitAmount = (total, n) => {
       const arr = [];
@@ -529,45 +962,53 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       return arr;
     };
 
-    splitAmount(woodTotal, woodOrbs).forEach((val) => {
-      const ang = randRange(0, Math.PI * 2);
-      const spd = randRange(90, 175);
-      lootDrops.push({
-        id: nextEntityId++,
-        kind: 'wood',
-        value: val,
-        x,
-        y,
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd,
-        bobPhase: randRange(0, Math.PI * 2),
-        life: 30,
+    if (woodTotal > 0) {
+      splitAmount(woodTotal, woodOrbs).forEach((val) => {
+        const ang = randRange(0, Math.PI * 2);
+        const spd = randRange(90, 175);
+        lootDrops.push({
+          id: nextEntityId++,
+          kind: 'wood',
+          value: val,
+          x,
+          y,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd,
+          bobPhase: randRange(0, Math.PI * 2),
+          life: 30,
+        });
       });
-    });
+    }
 
-    splitAmount(crystalTotal, crystalOrbs).forEach((val) => {
-      const ang = randRange(0, Math.PI * 2);
-      const spd = randRange(90, 175);
-      lootDrops.push({
-        id: nextEntityId++,
-        kind: 'crystal',
-        value: val,
-        x,
-        y,
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd,
-        bobPhase: randRange(0, Math.PI * 2),
-        life: 30,
+    if (crystalTotal > 0) {
+      splitAmount(crystalTotal, crystalOrbs).forEach((val) => {
+        const ang = randRange(0, Math.PI * 2);
+        const spd = randRange(90, 175);
+        lootDrops.push({
+          id: nextEntityId++,
+          kind: 'crystal',
+          value: val,
+          x,
+          y,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd,
+          bobPhase: randRange(0, Math.PI * 2),
+          life: 30,
+        });
       });
-    });
+    }
   }
 
   function autoCollectAllLoot() {
     if (lootDrops.length === 0) return;
     let gained = false;
+    const magnetStack = getPerkStack('giant_magnet');
     for (const d of lootDrops) {
       if (d.kind === 'wood') state.wood += d.value;
       else state.crystal += d.value;
+      if (magnetStack > 0 && !hero.isDead) {
+        hero.hp = Math.min(hero.maxHp, hero.hp + 2 * magnetStack);
+      }
       gained = true;
     }
     lootDrops = [];
@@ -577,28 +1018,58 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     }
   }
 
+  function applyVampOnWord() {
+    const vampStack = getPerkStack('vamp_combo');
+    if (vampStack <= 0) return;
+    if (!hero.isDead) {
+      hero.hp = Math.min(hero.maxHp, hero.hp + 8 * vampStack);
+    }
+    base.hp = Math.min(base.maxHp, base.hp + 15 * vampStack);
+    spawnPopup(hero.x, hero.y - 72, `💖 +${8 * vampStack}HP`, '#F43F5E', 0.95);
+  }
+
   function handleCorrectTargetBroken(target) {
     const mult = currentDiff.rewardMult || 1;
-    const woodGain = Math.round((target.kind === 'tree' ? 12 : 9) * mult);
-    const crystalGain = Math.round((target.kind === 'crystal' ? 10 : 7) * mult);
+    const wordCritBonus = 1 + 0.3 * getPerkStack('word_crit');
+    const woodGain = Math.round((target.kind === 'tree' ? 12 : 9) * mult * wordCritBonus);
+    const crystalGain = Math.round((target.kind === 'crystal' ? 10 : 7) * mult * wordCritBonus);
 
-    // 一半以上即时入袋保证远程射击也有即时反馈，其余化作磁吸掉落物
-    const instantWood = Math.ceil(woodGain * 0.55);
-    const instantCrystal = Math.ceil(crystalGain * 0.55);
-    state.wood += instantWood;
-    state.crystal += instantCrystal;
+    if (currentMode !== 'blitz') {
+      const instantWood = Math.ceil(woodGain * 0.55);
+      const instantCrystal = Math.ceil(crystalGain * 0.55);
+      state.wood += instantWood;
+      state.crystal += instantCrystal;
+      spawnLootBurst(target.x, target.y, Math.max(2, woodGain - instantWood), Math.max(2, crystalGain - instantCrystal));
+    }
 
-    spawnLootBurst(target.x, target.y, Math.max(2, woodGain - instantWood), Math.max(2, crystalGain - instantCrystal));
-    spawnParticles(target.x, target.y, 18, ['#84CC16', '#38BDF8', '#FFC312', '#FFFFFF'], 80, 260, 6);
+    spawnParticles(target.x, target.y, currentMode === 'blitz' ? 28 : 18, INK_PALETTE, 85, 270, 6);
     addShake(5);
 
     state.combo += 1;
     state.maxCombo = Math.max(state.maxCombo, state.combo);
     state.ultCharge = Math.min(100, state.ultCharge + 28);
     state.wordsLearnedCount += 1;
+    state.perkAnswerCounter += 1;
     if (state.bountyWord?.en) {
       state.recentMasteredWord = state.bountyWord.en;
     }
+
+    if (currentMode === 'blitz') {
+      const scoreAdd = Math.round((120 + state.combo * 38) * wordCritBonus);
+      state.blitzScore += scoreAdd;
+      shockwaves.push({
+        x: target.x,
+        y: target.y,
+        radius: 18,
+        maxRadius: 180,
+        color: 'rainbow',
+        life: 0.35,
+        maxLife: 0.35,
+      });
+      spawnPopup(target.x, target.y - 58, `+${scoreAdd} 分!`, '#FACC15', 1.2);
+    }
+
+    applyVampOnWord();
 
     try {
       memory?.recordReview?.(state.bountyWord.id, true);
@@ -617,19 +1088,24 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       combo: state.combo,
       woodGain,
       crystalGain,
+      blitzScore: state.blitzScore,
     });
 
-    // 清掉旧目标并刷出下一轮悬赏词
     for (const old of dayTargets) {
       if (old.id !== target.id) {
         spawnParticles(old.x, old.y, 6, ['#E2E8F0', '#BAE6FD'], 40, 110, 4);
       }
     }
     spawnDayTargetsForBounty();
+
+    const threshold = currentMode === 'blitz' ? 3 : 4;
+    if (state.perkAnswerCounter >= threshold) {
+      state.perkAnswerCounter = 0;
+      triggerPerkChoice(currentMode === 'blitz' ? 'blitz_words' : 'day_words');
+    }
   }
 
   function handleWrongTargetHit(target) {
-    // 主角轻弹开 + 保底留 >= 1 HP 绝不打死
     const dx = hero.x - target.x;
     const dy = hero.y - target.y;
     const d = Math.hypot(dx, dy) || 1;
@@ -641,11 +1117,13 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       hero.hp = Math.max(1, hero.hp - 6);
     }
     hero.flashTimer = 0.28;
+    applySquash(hero, 0.8, 1.24, -hero.facing * 0.12);
     state.combo = 0;
 
     target.stunTimer = 1.0;
     target.hp = target.maxHp;
     target.flashTimer = 0.35;
+    applySquash(target, 0.78, 1.26);
 
     try {
       memory?.recordReview?.(state.bountyWord.id, false);
@@ -675,7 +1153,8 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     if (!target || target.stunTimer > 0 || target.hp <= 0) return;
     target.hp -= dmg;
     target.flashTimer = 0.12;
-    target.wobbleTimer = 0.2;
+    target.wobbleTimer = 0.22;
+    applySquash(target, 0.82, 1.22, randRange(-0.1, 0.1));
     spawnParticles(target.x, target.y - 10, 6, INK_PALETTE, 50, 160, 4);
     spawnPopup(target.x + randRange(-14, 14), target.y - 24, `-${Math.round(dmg)}`, '#FFFFFF', 0.9);
     safeSfx('impact', { volume: 0.45, rate: randRange(0.95, 1.15) });
@@ -689,9 +1168,97 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     }
   }
 
-  // ---------- 8. 8 基座建造 / 升级 / 修复 ----------
+  function triggerCrateReward(crate) {
+    const wordCritBonus = 1 + 0.3 * getPerkStack('word_crit');
+    const woodBonus = Math.round(10 * wordCritBonus);
+    const crystalBonus = Math.round(10 * wordCritBonus);
+    state.wood += woodBonus;
+    state.crystal += crystalBonus;
+    spawnLootBurst(crate.x, crate.y, 6, 6);
+
+    state.combo += 1;
+    state.maxCombo = Math.max(state.maxCombo, state.combo);
+    state.ultCharge = Math.min(100, state.ultCharge + 24);
+    state.wordsLearnedCount += 1;
+    if (state.bountyWord?.en) state.recentMasteredWord = state.bountyWord.en;
+    applyVampOnWord();
+
+    try {
+      memory?.recordReview?.(state.bountyWord.id, true);
+    } catch {
+      // ignore
+    }
+
+    safeActionSfx('crate');
+    playComboAudio(state.combo);
+    spawnParticles(crate.x, crate.y, 26, ['#FACC15', '#38BDF8', '#F97316', '#FFFFFF'], 90, 270, 6);
+    addShake(7);
+
+    // 三大爽爆奖励随机之一（若无可选词条则退化为前两种之一）
+    const hasPerksLeft = PERK_POOL.some((p) => getPerkStack(p.id) < p.maxStack);
+    const roll = Math.random();
+    if (roll < 0.36) {
+      // 1) 全屏雷霆清怪
+      safeActionSfx('lightning');
+      spawnPopup(crate.x, crate.y - 44, '⚡ 全屏雷霆清怪!', '#FACC15', 1.35);
+      const thunderDmg = 85 + state.wave * 15;
+      const snap = [...enemies];
+      for (const e of snap) {
+        lightningArcs.push({
+          x1: crate.x,
+          y1: crate.y - 20,
+          x2: e.x,
+          y2: e.y - 8,
+          color: '#FACC15',
+          life: 0.22,
+          maxLife: 0.22,
+        });
+        damageEnemy(e, e.type === 'boss' ? Math.round(thunderDmg * 1.4) : thunderDmg, true);
+      }
+      callbacks.onToast?.('⚡ 金宝箱奖励：全屏雷霆清怪！', 'success');
+    } else if (roll < 0.72 || !hasPerksLeft) {
+      // 2) 全场炮塔超载 8s
+      state.towerOverdriveTimer = 8.0;
+      safeActionSfx('upgrade');
+      spawnPopup(crate.x, crate.y - 44, '🔥 全场炮塔超载 8s!', '#F97316', 1.35);
+      callbacks.onToast?.('🔥 金宝箱奖励：全场炮塔超载 8 秒！', 'success');
+    } else {
+      // 3) 惊喜技能三选一
+      spawnPopup(crate.x, crate.y - 44, '🎁 惊喜技能三选一!', '#A78BFA', 1.35);
+      triggerPerkChoice('crate');
+    }
+
+    callbacks.onCorrectFeedback?.({
+      word: state.bountyWord,
+      combo: state.combo,
+      woodGain: woodBonus,
+      crystalGain: crystalBonus,
+    });
+  }
+
+  function damageWordCrate(crate, dmg) {
+    if (!crate || crate.stunTimer > 0 || crate.hp <= 0) return;
+    crate.hp -= dmg;
+    crate.flashTimer = 0.14;
+    applySquash(crate, 0.8, 1.24);
+    spawnParticles(crate.x, crate.y - 8, 6, ['#FACC15', '#F97316'], 50, 150, 4);
+    spawnPopup(crate.x, crate.y - 26, `-${Math.round(dmg)}`, '#FACC15', 0.9);
+    safeSfx('impact', { volume: 0.45, rate: 1.1 });
+
+    if (crate.hp <= 0) {
+      if (crate.isCorrect) {
+        wordCrates = [];
+        triggerCrateReward(crate);
+        emitStateChange(true);
+      } else {
+        handleWrongTargetHit(crate);
+      }
+    }
+  }
+
+  // ---------- 8. 8 基座建造 / 升级(含 Lv3 双分支) / 修复 / 拆除 ----------
   function computePadInfo(padSlot) {
-    if (!padSlot) return null;
+    if (!padSlot || currentMode === 'blitz') return null;
     const { pad, building } = padSlot;
     if (!building) {
       const recType = pad.hintType || 'turret';
@@ -703,12 +1270,14 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         canBuild: state.wood >= cost.wood && state.crystal >= cost.crystal,
         canUpgrade: false,
         canRepair: false,
+        canDemolish: false,
         nextCost: { wood: cost.wood, crystal: cost.crystal },
         repairCost: null,
         costsByType: {
           wall: BUILDINGS.wall.levels[0],
           turret: BUILDINGS.turret.levels[0],
           frost: BUILDINGS.frost.levels[0],
+          windmill: BUILDINGS.windmill.levels[0],
         },
       };
     }
@@ -733,12 +1302,25 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       canRepair: Boolean(
         repairCost && state.wood >= repairCost.wood && state.crystal >= repairCost.crystal,
       ),
+      canDemolish: true,
+      refundWood: Math.floor((building.investedWood || currLv.wood) * 0.7),
+      refundCrystal: Math.floor((building.investedCrystal || currLv.crystal) * 0.7),
+      branches: building.level === 2 && cfg.branches ? cfg.branches : null,
       nextCost: nextLv ? { wood: nextLv.wood, crystal: nextLv.crystal } : null,
       repairCost,
     };
   }
 
   function updateActivePad(forceEmit = false) {
+    if (currentMode === 'blitz') {
+      activePad = null;
+      if (state.lastPadSignature !== 'none') {
+        state.lastPadSignature = 'none';
+        callbacks.onPadNear?.(null);
+      }
+      return;
+    }
+
     let closest = null;
     let bestD2 = 85 * 85;
     for (const slot of pads) {
@@ -751,7 +1333,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     activePad = closest;
     const info = computePadInfo(activePad);
     const sig = info
-      ? `${info.pad.id}:${info.building ? `${info.building.type}-${info.building.level}-${Math.round(info.building.hp)}` : 'empty'}:${state.wood}:${state.crystal}`
+      ? `${info.pad.id}:${info.building ? `${info.building.type}-${info.building.level}-${info.building.branchId || ''}-${Math.round(info.building.hp)}` : 'empty'}:${state.wood}:${state.crystal}`
       : 'none';
     if (forceEmit || sig !== state.lastPadSignature) {
       state.lastPadSignature = sig;
@@ -760,7 +1342,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
   }
 
   function buildAtActivePad(type = 'wall') {
-    if (!running || state.phase === 'victory' || state.phase === 'defeat') return false;
+    if (!running || currentMode === 'blitz' || state.phase === 'victory' || state.phase === 'defeat') return false;
     if (!activePad || activePad.building) return false;
     const cfg = BUILDINGS[type];
     if (!cfg) return false;
@@ -774,16 +1356,33 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     state.wood -= lv1.wood;
     state.crystal -= lv1.crystal;
     state.buildingsBuilt += 1;
+
+    const thornStack = getPerkStack('thorn_wall');
+    const hpBonus = type === 'wall' ? 1 + 0.25 * thornStack : 1;
+    const maxHp = Math.round(lv1.hp * hpBonus);
+
     activePad.building = {
       type,
       level: 1,
-      hp: lv1.hp,
-      maxHp: lv1.hp,
-      cooldown: 0.15,
+      hp: maxHp,
+      maxHp,
+      investedWood: lv1.wood,
+      investedCrystal: lv1.crystal,
+      cooldown: type === 'windmill' ? lv1.rate * 0.4 : 0.15,
       enchantWord: '',
+      branchId: null,
+      branchName: '',
+      aimAngle: 0,
+      recoil: 0,
+      spinAngle: 0,
+      muzzleFlashTimer: 0,
       flashTimer: 0,
+      squashX: 0.78,
+      squashY: 1.28,
+      tilt: 0,
     };
 
+    safeActionSfx('build');
     safeSfx('support', { volume: 0.72 });
     spawnParticles(activePad.pad.x, activePad.pad.y, 14, ['#FFC312', cfg.accent, '#FFFFFF'], 60, 190, 5);
     spawnPopup(activePad.pad.x, activePad.pad.y - 36, `建造 ${cfg.name}!`, '#FFC312', 1.1);
@@ -792,8 +1391,8 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     return true;
   }
 
-  function upgradeActivePad() {
-    if (!running || !activePad || !activePad.building) return false;
+  function upgradeActivePad(branchId) {
+    if (!running || currentMode === 'blitz' || !activePad || !activePad.building) return false;
     const b = activePad.building;
     if (b.level >= 3) return false;
     const cfg = BUILDINGS[b.type];
@@ -806,29 +1405,43 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
 
     state.wood -= nextLv.wood;
     state.crystal -= nextLv.crystal;
+    b.investedWood = (b.investedWood || 0) + nextLv.wood;
+    b.investedCrystal = (b.investedCrystal || 0) + nextLv.crystal;
     b.level += 1;
-    b.maxHp = nextLv.hp;
-    b.hp = nextLv.hp;
+
+    const thornStack = getPerkStack('thorn_wall');
+    const hpBonus = b.type === 'wall' ? 1 + 0.25 * thornStack : 1;
+    b.maxHp = Math.round(nextLv.hp * hpBonus);
+    b.hp = b.maxHp;
+    applySquash(b, 0.78, 1.28);
+
     if (b.level === 3) {
       b.enchantWord = state.recentMasteredWord || state.bountyWord?.en || 'knight';
+      if (cfg.branches) {
+        const branchKeys = Object.keys(cfg.branches);
+        const chosen = branchId && cfg.branches[branchId] ? branchId : branchKeys[0];
+        b.branchId = chosen;
+        b.branchName = cfg.branches[chosen]?.name || '';
+      }
     }
 
+    safeActionSfx('upgrade');
     safeSfx('support', { volume: 0.85, rate: 1.15 });
     spawnParticles(activePad.pad.x, activePad.pad.y, 18, ['#FFC312', '#38BDF8', '#84CC16'], 70, 220, 6);
-    spawnPopup(
-      activePad.pad.x,
-      activePad.pad.y - 40,
-      b.level === 3 ? `✨ Lv.3 ${b.enchantWord}!` : `⬆️ Lv.${b.level}!`,
-      '#FFC312',
-      1.15,
-    );
+    const label =
+      b.level === 3
+        ? b.branchName
+          ? `✨ ${b.branchName}!`
+          : `✨ Lv.3 ${b.enchantWord}!`
+        : `⬆️ Lv.${b.level}!`;
+    spawnPopup(activePad.pad.x, activePad.pad.y - 40, label, '#FFC312', 1.15);
     updateActivePad(true);
     emitStateChange(true);
     return true;
   }
 
   function repairActivePad() {
-    if (!running || !activePad || !activePad.building) return false;
+    if (!running || currentMode === 'blitz' || !activePad || !activePad.building) return false;
     const info = computePadInfo(activePad);
     if (!info?.repairCost) return false;
     if (state.wood < info.repairCost.wood || state.crystal < info.repairCost.crystal) {
@@ -840,6 +1453,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     state.wood -= info.repairCost.wood;
     state.crystal -= info.repairCost.crystal;
     activePad.building.hp = activePad.building.maxHp;
+    applySquash(activePad.building, 0.86, 1.18);
 
     safeSfx('support', { volume: 0.65, rate: 1.25 });
     spawnParticles(activePad.pad.x, activePad.pad.y, 10, ['#84CC16', '#FFFFFF'], 50, 150, 5);
@@ -849,8 +1463,36 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     return true;
   }
 
+  function demolishActivePad() {
+    if (!running || currentMode === 'blitz' || !activePad || !activePad.building) return false;
+    const b = activePad.building;
+    const cfg = BUILDINGS[b.type];
+    const fallbackLv = cfg?.levels?.[b.level - 1] || { wood: 10, crystal: 0 };
+    const investedWood = b.investedWood ?? fallbackLv.wood;
+    const investedCrystal = b.investedCrystal ?? fallbackLv.crystal;
+    const refundWood = Math.floor(investedWood * 0.7);
+    const refundCrystal = Math.floor(investedCrystal * 0.7);
+
+    state.wood += refundWood;
+    state.crystal += refundCrystal;
+    activePad.building = null;
+
+    safeActionSfx('sell');
+    spawnParticles(activePad.pad.x, activePad.pad.y, 18, ['#FACC15', '#F97316', '#FFFFFF'], 70, 210, 5.5);
+    spawnPopup(
+      activePad.pad.x,
+      activePad.pad.y - 38,
+      `♻️ 拆除 +${refundWood}木${refundCrystal > 0 ? ` +${refundCrystal}晶` : ''}`,
+      '#FACC15',
+      1.15,
+    );
+    updateActivePad(true);
+    emitStateChange(true);
+    return true;
+  }
+
   function smartInteractActivePad() {
-    if (!activePad) return false;
+    if (!activePad || currentMode === 'blitz') return false;
     if (!activePad.building) {
       return buildAtActivePad(activePad.pad.hintType || 'turret');
     }
@@ -862,7 +1504,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     return repairActivePad();
   }
 
-  // ---------- 9. 夜晚刷怪、Boss 与昼夜流转 ----------
+  // ---------- 9. 夜晚刷怪、Boss 与 3 模式昼夜流转 ----------
   function spawnEnemy(type, xOverride, yOverride) {
     const arch = ENEMY_ARCHETYPES[type] || ENEMY_ARCHETYPES.slime;
     let sx = xOverride;
@@ -885,9 +1527,11 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       }
     }
 
-    const hpMult = (currentDiff.enemyHpMult || 1) * (1 + (state.day - 1) * 0.14);
-    const dmgMult = currentDiff.enemyDmgMult || 1;
-    const maxHp = Math.round(arch.hp * hpMult);
+    const waveScale = currentMode === 'endless' ? 1 + (state.wave - 1) * 0.22 : 1 + (state.day - 1) * 0.14;
+    const blitzMult = currentMode === 'blitz' ? 0.55 : 1;
+    const hpMult = (currentDiff.enemyHpMult || 1) * waveScale * blitzMult;
+    const dmgMult = (currentDiff.enemyDmgMult || 1) * (currentMode === 'endless' ? 1 + (state.wave - 1) * 0.08 : 1);
+    const maxHp = Math.max(12, Math.round(arch.hp * hpMult));
 
     enemies.push({
       id: nextEntityId++,
@@ -901,7 +1545,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       radius: arch.radius,
       hp: maxHp,
       maxHp,
-      speed: arch.speed,
+      speed: currentMode === 'blitz' ? arch.speed * 1.15 : arch.speed,
       dmg: Math.round(arch.dmg * dmgMult),
       attackRate: arch.attackRate,
       attackCooldown: randRange(0.2, 0.7),
@@ -912,48 +1556,93 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       flashTimer: 0,
       slowTimer: 0,
       slowFactor: 0,
+      freezeTimer: 0,
       animTime: randRange(0, 3),
       slamTimer: 4.5,
       slamCharge: 0,
       summonTimer: 6.5,
+      squashX: 1,
+      squashY: 1,
+      tilt: 0,
     });
   }
 
   function enterNightPhase() {
     autoCollectAllLoot();
     dayTargets = [];
+    wordCrates = [];
     lockedTarget = null;
     state.phase = 'night';
-    state.phaseTimer = currentDiff.nightSec;
+    state.phaseTimer = currentMode === 'endless' ? 28 : currentDiff.nightSec;
     waveCtrl.spawnTimer = 0.6;
-    waveCtrl.spawnInterval = state.day === 1 ? 2.1 : state.day === 2 ? 1.55 : 1.35;
+    const waveIdx = currentMode === 'endless' ? state.wave : state.day;
+    waveCtrl.spawnInterval = Math.max(0.65, 2.15 - (waveIdx - 1) * 0.25);
     waveCtrl.spawnedCount = 0;
     waveCtrl.bossSpawned = false;
     waveCtrl.bossDefeated = false;
+    waveCtrl.crateTimer = 4.5;
 
-    // 入夜给现存建筑轻微回血并点亮灯火
     for (const slot of pads) {
       if (slot.building) {
         slot.building.hp = Math.min(slot.building.maxHp, slot.building.hp + Math.round(slot.building.maxHp * 0.2));
       }
     }
 
-    safeSfx('shield', { volume: 0.72 });
+    const isBossWave =
+      (currentMode === 'classic' && state.day === 3) ||
+      (currentMode === 'endless' && state.wave % 3 === 0);
+
+    safeActionSfx('night_horn');
+    try {
+      audio?.setBgmPhase?.(isBossWave ? 'boss' : 'night');
+    } catch {
+      // ignore
+    }
+
     callbacks.onPhaseBanner?.({
       day: state.day,
+      wave: state.wave,
+      mode: currentMode,
       phase: 'night',
-      title: state.day === 3 ? '第 3 夜 · 墨水大魔王来袭！' : `第 ${state.day} 夜 · 守护小鱼基地！`,
-      subtitle: state.day === 3 ? '坚持守卫并击败 Boss 即可赢下海岛！' : '防御塔已自动点亮，协助守住海岛！',
+      title: isBossWave
+        ? currentMode === 'endless'
+          ? `第 ${state.wave} 波 · 强化大魔王降临！`
+          : '第 3 夜 · 墨水大魔王来袭！'
+        : currentMode === 'endless'
+          ? `第 ${state.wave} 波 · 无尽怪潮来袭！`
+          : `第 ${state.day} 夜 · 守护小鱼基地！`,
+      subtitle: isBossWave ? '击破大魔王并打爆空投金宝箱！' : '防御塔已自动点亮，打爆单词金宝箱有惊喜！',
     });
     emitStateChange(true);
   }
 
-  function enterDayPhase(dayNum) {
+  function enterDayPhase(dayNum, { triggerPerks = false } = {}) {
     state.day = dayNum;
+    state.wave = dayNum;
     state.phase = 'day';
-    state.phaseTimer = currentDiff.daySec;
+    state.phaseTimer = currentMode === 'endless' ? 18 : currentDiff.daySec;
     enemies = [];
+    wordCrates = [];
     projectiles = projectiles.filter((p) => p.fromHero);
+
+    // 守夜成功时，完好风车额外产金奖励
+    let windmillWood = 0;
+    let windmillCrystal = 0;
+    const ocBonus = 1 + 0.25 * getPerkStack('tower_overclock');
+    for (const slot of pads) {
+      const b = slot.building;
+      if (b && b.type === 'windmill') {
+        const lv = BUILDINGS.windmill.levels[b.level - 1];
+        windmillWood += Math.round((lv.incomeWood || 8) * ocBonus);
+        windmillCrystal += Math.round((lv.incomeCrystal || 6) * ocBonus);
+      }
+    }
+    if (windmillWood > 0 || windmillCrystal > 0) {
+      state.wood += windmillWood;
+      state.crystal += windmillCrystal;
+      safeActionSfx('windmill');
+      spawnPopup(base.x, base.y - 105, `🎡 风车分红 +${windmillWood}木 +${windmillCrystal}晶`, '#84CC16', 1.2);
+    }
 
     if (!hero.isDead) {
       hero.hp = Math.min(hero.maxHp, hero.hp + 25);
@@ -964,23 +1653,45 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     }
 
     spawnDayTargetsForBounty();
-    safeSfx('success', { volume: 0.6 });
+    safeActionSfx('day_chime');
+    try {
+      audio?.setBgmPhase?.('day');
+    } catch {
+      // ignore
+    }
     callbacks.onPhaseBanner?.({
       day: state.day,
+      wave: state.wave,
+      mode: currentMode,
       phase: 'day',
-      title: `第 ${state.day} 天 · 阳光收集时刻`,
-      subtitle: '砍对悬赏单词树/矿石攒资源，随时加固基地！',
+      title: currentMode === 'endless' ? `第 ${state.wave} 波整备 · 18s` : `第 ${state.day} 天 · 阳光收集时刻`,
+      subtitle: '砍对悬赏单词树/矿石攒资源，建造风车或升级炮塔！',
     });
     emitStateChange(true);
+
+    if (triggerPerks) {
+      triggerPerkChoice('night_clear');
+    }
   }
 
   function finishGame(victory) {
     state.phase = victory ? 'victory' : 'defeat';
     running = false;
+    paused = false;
     safeSfx(victory ? 'success' : 'failure', { volume: 0.85 });
+    try {
+      audio?.setBgmPhase?.('day');
+    } catch {
+      // ignore
+    }
     callbacks.onGameOver?.({
       victory,
+      mode: currentMode,
+      weaponId: currentWeaponId,
       day: state.day,
+      waveReached: state.wave,
+      blitzScore: state.blitzScore,
+      kills: state.kills,
       wordsLearnedCount: state.wordsLearnedCount,
       maxCombo: state.maxCombo,
       buildingsBuilt: state.buildingsBuilt,
@@ -989,19 +1700,31 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     emitStateChange(true);
   }
 
-  // ---------- 10. 动作招式：发射、近战月牙斩、翻滚 / 彩虹潮汐大招 ----------
+  // ---------- 10. 4 把差异化主角武器、连击暴击、翻滚新星 / 彩虹大招 ----------
   function findAutoAimTarget() {
-    const maxD2 = WORLD_CONFIG.heroRange * WORLD_CONFIG.heroRange;
+    const weapon = getWeaponConfig();
+    const maxR = Math.max(WORLD_CONFIG.heroRange, weapon.range || 320);
+    const maxD2 = maxR * maxR;
     let best = null;
     let bestD2 = maxD2;
 
-    if (state.phase === 'day') {
+    if (state.phase === 'day' || state.phase === 'blitz') {
       for (const t of dayTargets) {
         if (t.hp <= 0 || t.stunTimer > 0) continue;
         const d2 = dist2(hero.x, hero.y, t.x, t.y);
         if (d2 <= bestD2) {
           bestD2 = d2;
           best = t;
+        }
+      }
+      if (!best && state.phase === 'blitz') {
+        for (const e of enemies) {
+          if (e.hp <= 0) continue;
+          const d2 = dist2(hero.x, hero.y, e.x, e.y);
+          if (d2 <= bestD2) {
+            bestD2 = d2;
+            best = e;
+          }
         }
       }
     } else if (state.phase === 'night') {
@@ -1013,14 +1736,107 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
           best = e;
         }
       }
+      if (!best) {
+        for (const c of wordCrates) {
+          if (c.hp <= 0 || c.stunTimer > 0) continue;
+          const d2 = dist2(hero.x, hero.y, c.x, c.y);
+          if (d2 <= bestD2) {
+            bestD2 = d2;
+            best = c;
+          }
+        }
+      }
     }
     return best;
   }
 
+  function rollHeroDamage(baseDmg) {
+    const critChance = 0.2 * getPerkStack('word_crit');
+    const isCrit = critChance > 0 && Math.random() < critChance;
+    return {
+      dmg: isCrit ? Math.round(baseDmg * 1.75) : Math.round(baseDmg),
+      isCrit,
+    };
+  }
+
+  function applyHitToGenericEntity(ent, dmg, isCrit = false) {
+    if (!ent) return;
+    if (wordCrates.includes(ent)) {
+      damageWordCrate(ent, dmg);
+    } else if (dayTargets.includes(ent)) {
+      damageDayTarget(ent, dmg);
+    } else if (enemies.includes(ent)) {
+      damageEnemy(ent, dmg, isCrit);
+    }
+  }
+
+  function triggerChainLightningFrom(originX, originY, hitFirstEntity, jumpCount, chainDmg, color = '#38BDF8') {
+    if (jumpCount <= 0) return;
+    const pool = [
+      ...enemies.filter((e) => e.hp > 0 && e !== hitFirstEntity),
+      ...(wordCrates.length > 0 ? wordCrates.filter((c) => c.hp > 0 && c !== hitFirstEntity && c.isCorrect) : []),
+    ];
+    let curX = originX;
+    let curY = originY;
+    const visited = new Set([hitFirstEntity]);
+
+    for (let j = 0; j < jumpCount; j++) {
+      let next = null;
+      let bestD2 = 250 * 250;
+      for (const cand of pool) {
+        if (visited.has(cand) || cand.hp <= 0) continue;
+        const d2 = dist2(curX, curY, cand.x, cand.y);
+        if (d2 <= bestD2) {
+          bestD2 = d2;
+          next = cand;
+        }
+      }
+      if (!next) break;
+      visited.add(next);
+      lightningArcs.push({
+        x1: curX,
+        y1: curY - 6,
+        x2: next.x,
+        y2: next.y - 6,
+        color,
+        life: 0.18,
+        maxLife: 0.18,
+      });
+      applyHitToGenericEntity(next, chainDmg, false);
+      if (enemies.includes(next) && next.slowTimer > 0) {
+        // 超导爆破
+        shockwaves.push({
+          x: next.x,
+          y: next.y,
+          radius: 14,
+          maxRadius: 88,
+          color: '#FACC15',
+          life: 0.28,
+          maxLife: 0.28,
+        });
+        const snap = [...enemies];
+        for (const o of snap) {
+          if (dist2(next.x, next.y, o.x, o.y) <= (88 + o.radius) * (88 + o.radius)) {
+            damageEnemy(o, Math.round(chainDmg * 0.6), true);
+          }
+        }
+      }
+      curX = next.x;
+      curY = next.y;
+    }
+  }
+
   function fireHeroAttack() {
     if (hero.isDead || hero.fireTimer > 0) return;
-    hero.fireTimer = WORLD_CONFIG.heroFireInterval;
-    hero.actionTimer = 0.2;
+
+    const weapon = getWeaponConfig();
+    const rapidStack = getPerkStack('rapid_fire');
+    const multishotStack = getPerkStack('multishot');
+    const homingStack = getPerkStack('homing');
+
+    hero.fireTimer = weapon.fireInterval / (1 + 0.25 * rapidStack);
+    hero.actionTimer = 0.22;
+    applySquash(hero, 1.18, 0.84, hero.facing * 0.08);
 
     const target = findAutoAimTarget();
     lockedTarget = target;
@@ -1033,47 +1849,200 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
 
     const muzzleX = hero.x + Math.cos(angle) * 24;
     const muzzleY = hero.y + Math.sin(angle) * 24 - 4;
-    const color = INK_PALETTE[(state.combo + Math.floor(worldTime * 8)) % INK_PALETTE.length];
+    const totalShots = 1 + multishotStack * 2;
+    const spreadStep = 0.16;
 
-    projectiles.push({
-      id: nextEntityId++,
-      fromHero: true,
-      kind: 'ink_bubble',
-      x: muzzleX,
-      y: muzzleY,
-      vx: Math.cos(angle) * 780,
-      vy: Math.sin(angle) * 780,
-      radius: 9,
-      dmg: 22,
-      splash: 0,
-      color,
-      life: 0.62,
-      trail: [],
-    });
+    if (currentWeaponId === 'lightning') {
+      // 连锁闪电笔：瞬发青蓝锯齿闪电链（基础 3 链）
+      safeActionSfx('lightning');
+      const baseChains = 2 + getPerkStack('chain_bolt') * 2;
+      const candidateTargets = [];
+      if (target) candidateTargets.push(target);
+      else {
+        // 空放也打出帅气闪电线
+        lightningArcs.push({
+          x1: muzzleX,
+          y1: muzzleY,
+          x2: muzzleX + Math.cos(angle) * weapon.range * 0.75,
+          y2: muzzleY + Math.sin(angle) * weapon.range * 0.75,
+          color: weapon.color,
+          life: 0.16,
+          maxLife: 0.16,
+        });
+      }
 
-    try {
-      audio?.playBubbleLaunch?.('classic');
-    } catch {
-      safeSfx('type', { volume: 0.35, rate: 1.3 });
+      if (totalShots > 1) {
+        const extras = [...enemies, ...dayTargets, ...wordCrates]
+          .filter((x) => x && x.hp > 0 && x !== target && (x.stunTimer || 0) <= 0)
+          .filter((x) => dist2(hero.x, hero.y, x.x, x.y) <= weapon.range * weapon.range)
+          .slice(0, totalShots - 1);
+        candidateTargets.push(...extras);
+      }
+
+      for (const mainT of candidateTargets) {
+        const { dmg, isCrit } = rollHeroDamage(weapon.dmg);
+        lightningArcs.push({
+          x1: muzzleX,
+          y1: muzzleY,
+          x2: mainT.x,
+          y2: mainT.y - 6,
+          color: '#38BDF8',
+          life: 0.19,
+          maxLife: 0.19,
+        });
+        applyHitToGenericEntity(mainT, dmg, isCrit);
+        if (enemies.includes(mainT) && mainT.slowTimer > 0) {
+          shockwaves.push({
+            x: mainT.x,
+            y: mainT.y,
+            radius: 16,
+            maxRadius: 96,
+            color: '#FACC15',
+            life: 0.28,
+            maxLife: 0.28,
+          });
+          spawnPopup(mainT.x, mainT.y - 42, '⚡ 超导爆破!', '#FACC15', 1.05);
+          for (const o of [...enemies]) {
+            if (dist2(mainT.x, mainT.y, o.x, o.y) <= (96 + o.radius) * (96 + o.radius)) {
+              damageEnemy(o, Math.round(dmg * 0.65), true);
+            }
+          }
+        }
+        triggerChainLightningFrom(mainT.x, mainT.y, mainT, baseChains, Math.round(dmg * 0.7), '#FACC15');
+      }
+    } else if (currentWeaponId === 'boomerang') {
+      // 回旋彩墨镖：去程+回程穿透所有目标
+      safeActionSfx('boomerang');
+      for (let i = 0; i < totalShots; i++) {
+        const offset = (i - (totalShots - 1) / 2) * spreadStep;
+        const a = angle + offset;
+        const { dmg, isCrit } = rollHeroDamage(weapon.dmg);
+        projectiles.push({
+          id: nextEntityId++,
+          fromHero: true,
+          kind: 'boomerang',
+          x: muzzleX,
+          y: muzzleY,
+          vx: Math.cos(a) * weapon.speed,
+          vy: Math.sin(a) * weapon.speed,
+          speed: weapon.speed,
+          maxDist: weapon.range,
+          traveled: 0,
+          returning: false,
+          spinAngle: 0,
+          hitOutIds: new Set(),
+          hitBackIds: new Set(),
+          radius: 16,
+          dmg,
+          isCrit,
+          homing: homingStack > 0 ? homingStack : 0,
+          splash: 0,
+          color: weapon.color,
+          life: 2.2,
+          trail: [],
+        });
+      }
+    } else if (currentWeaponId === 'frost_wand') {
+      // 寒冰星辰杖：冰霜法球范围减速 45% + 溅射
+      safeActionSfx('frost');
+      for (let i = 0; i < totalShots; i++) {
+        const offset = (i - (totalShots - 1) / 2) * spreadStep;
+        const a = angle + offset;
+        const { dmg, isCrit } = rollHeroDamage(weapon.dmg);
+        projectiles.push({
+          id: nextEntityId++,
+          fromHero: true,
+          kind: 'frost_orb',
+          x: muzzleX,
+          y: muzzleY,
+          vx: Math.cos(a) * weapon.speed,
+          vy: Math.sin(a) * weapon.speed,
+          speed: weapon.speed,
+          radius: 12,
+          dmg,
+          isCrit,
+          homing: homingStack > 0 ? homingStack : 0,
+          splash: 95,
+          slowAmt: 0.45,
+          slowDur: 2.4,
+          color: '#38BDF8',
+          life: 0.72,
+          trail: [],
+        });
+      }
+    } else {
+      // 默认 blaster：高速彩墨气泡连发枪
+      try {
+        if (typeof audio?.playBubbleLaunch === 'function') {
+          audio.playBubbleLaunch('classic');
+        } else {
+          safeActionSfx('shoot');
+        }
+      } catch {
+        safeActionSfx('shoot');
+      }
+      const color = INK_PALETTE[(state.combo + Math.floor(worldTime * 8)) % INK_PALETTE.length];
+      for (let i = 0; i < totalShots; i++) {
+        const offset = (i - (totalShots - 1) / 2) * spreadStep;
+        const a = angle + offset;
+        const { dmg, isCrit } = rollHeroDamage(weapon.dmg);
+        projectiles.push({
+          id: nextEntityId++,
+          fromHero: true,
+          kind: 'ink_bubble',
+          x: muzzleX,
+          y: muzzleY,
+          vx: Math.cos(a) * weapon.speed,
+          vy: Math.sin(a) * weapon.speed,
+          speed: weapon.speed,
+          radius: isCrit ? 11 : 9,
+          dmg,
+          isCrit,
+          homing: homingStack > 0 ? homingStack : 0,
+          splash: 0,
+          color: isCrit ? '#FACC15' : color,
+          life: 0.62,
+          trail: [],
+        });
+      }
     }
 
-    // 近距离 <= 95px 对单词树/矿/近身敌怪挥出亮青月牙斩击波
+    // 近距离 <= 95px 挥出亮青月牙斩击波（近战补刀兜底）
     let slashed = false;
-    if (state.phase === 'day') {
+    if (state.phase === 'day' || state.phase === 'blitz') {
       for (const t of dayTargets) {
         if (t.hp <= 0 || t.stunTimer > 0) continue;
         if (dist2(hero.x, hero.y, t.x, t.y) <= 95 * 95) {
           slashed = true;
           damageDayTarget(t, 18);
-          break; // 一次斩击优先劈中最近目标，防止同时误伤旁边的干扰词
+          break;
+        }
+      }
+      if (state.phase === 'blitz') {
+        for (const e of [...enemies]) {
+          if (e.hp <= 0) continue;
+          if (dist2(hero.x, hero.y, e.x, e.y) <= (95 + e.radius) * (95 + e.radius)) {
+            slashed = true;
+            damageEnemy(e, 18, true);
+          }
         }
       }
     } else if (state.phase === 'night') {
-      for (const e of enemies) {
+      for (const e of [...enemies]) {
         if (e.hp <= 0) continue;
         if (dist2(hero.x, hero.y, e.x, e.y) <= (95 + e.radius) * (95 + e.radius)) {
           slashed = true;
           damageEnemy(e, 18, true);
+        }
+      }
+      if (!slashed) {
+        for (const c of [...wordCrates]) {
+          if (c.hp <= 0 || c.stunTimer > 0) continue;
+          if (dist2(hero.x, hero.y, c.x, c.y) <= 95 * 95) {
+            slashed = true;
+            damageWordCrate(c, 18);
+            break;
+          }
         }
       }
     }
@@ -1087,7 +2056,29 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         life: 0.18,
         maxLife: 0.18,
       });
-      hitstopTimer = Math.max(hitstopTimer, 0.02);
+      hitstopTimer = Math.max(hitstopTimer, 0.018);
+    }
+  }
+
+  function triggerDashNovaBurst(x, y) {
+    const stack = getPerkStack('dash_nova');
+    if (stack <= 0) return;
+    const novaR = 130 + 30 * stack;
+    const novaDmg = 34 * stack;
+    shockwaves.push({
+      x,
+      y,
+      radius: 18,
+      maxRadius: novaR,
+      color: 'rainbow',
+      life: 0.34,
+      maxLife: 0.34,
+    });
+    spawnParticles(x, y, 16, ['#06B6D4', '#38BDF8', '#FFC312'], 80, 240, 5);
+    for (const e of [...enemies]) {
+      if (dist2(x, y, e.x, e.y) <= (novaR + e.radius) * (novaR + e.radius)) {
+        damageEnemy(e, novaDmg, true);
+      }
     }
   }
 
@@ -1099,6 +2090,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       hero.hp = Math.min(hero.maxHp, hero.hp + 15);
       hero.invulnTimer = Math.max(hero.invulnTimer, 0.85);
       hero.actionTimer = 0.35;
+      applySquash(hero, 0.78, 1.28);
 
       shockwaves.push({
         x: hero.x,
@@ -1111,29 +2103,36 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       });
 
       addShake(11);
+      safeActionSfx('ult');
       safeSfx('success', { volume: 0.85, rate: 1.1 });
       spawnParticles(hero.x, hero.y, 32, INK_PALETTE, 120, 380, 7);
       spawnPopup(hero.x, hero.y - 50, '🌈 彩虹潮汐! +15 HP', '#FFC312', 1.3);
 
-      if (state.phase === 'night') {
+      if (state.phase === 'night' || state.phase === 'blitz') {
         const snapshot = [...enemies];
         for (const e of snapshot) {
           const d = Math.hypot(e.x - hero.x, e.y - hero.y);
           if (d <= 520) {
-            const dmg = e.type === 'boss' ? 140 : 110;
+            const dmg = e.type === 'boss' ? 160 : 120;
             damageEnemy(e, dmg, true);
             if (e.hp > 0 && e.type !== 'boss') {
-              const push = clampToIsland(e.x + ((e.x - hero.x) / (d || 1)) * 70, e.y + ((e.y - hero.y) / (d || 1)) * 70, e.radius);
+              const push = clampToIsland(
+                e.x + ((e.x - hero.x) / (d || 1)) * 70,
+                e.y + ((e.y - hero.y) / (d || 1)) * 70,
+                e.radius,
+              );
               e.x = push.x;
               e.y = push.y;
             }
           }
         }
-      } else if (state.phase === 'day') {
+      }
+      if (state.phase === 'day' || state.phase === 'blitz') {
         const correct = dayTargets.find((t) => t.isCorrect && dist2(hero.x, hero.y, t.x, t.y) <= 520 * 520);
-        if (correct) {
-          damageDayTarget(correct, 999);
-        }
+        if (correct) damageDayTarget(correct, 999);
+      } else if (state.phase === 'night') {
+        const correctCrate = wordCrates.find((c) => c.isCorrect && dist2(hero.x, hero.y, c.x, c.y) <= 520 * 520);
+        if (correctCrate) damageWordCrate(correctCrate, 999);
       }
       emitStateChange(true);
       return true;
@@ -1158,8 +2157,11 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       hero.rollCooldown = WORLD_CONFIG.heroRollCooldown;
       hero.actionTimer = WORLD_CONFIG.heroRollDuration;
       if (Math.abs(rx) > 0.1) hero.facing = rx >= 0 ? 1 : -1;
+      applySquash(hero, 1.24, 0.78, hero.facing * 0.18);
 
-      safeSfx('reload', { volume: 0.55, rate: 1.3 });
+      triggerDashNovaBurst(hero.x, hero.y);
+
+      safeActionSfx('dash');
       spawnParticles(hero.x, hero.y + 8, 8, ['#BAE6FD', '#FFFFFF'], 40, 130, 4);
       emitStateChange(true);
       return true;
@@ -1168,32 +2170,84 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
   }
 
   // ---------- 11. 伤害结算（怪物/主角/建筑/基地） ----------
-  function damageEnemy(e, dmg, isBig = false) {
+  function damageEnemy(e, dmg, isBig = false, opts = {}) {
     if (!e || e.hp <= 0) return;
+
+    // 碎冰爆破词条：击中处于减速/冰冻的敌怪触发溅射
+    const shatterStack = opts.fromShatter ? 0 : getPerkStack('shatter');
+    const wasSlowed = e.slowTimer > 0 || e.freezeTimer > 0;
+
     e.hp -= dmg;
-    e.hitTimer = 0.24; // 切换至 frame-3 眩晕圈眼+星星
+    e.hitTimer = 0.24;
     e.flashTimer = 0.1;
+    applySquash(e, 0.8, 1.24, randRange(-0.14, 0.14));
     spawnParticles(e.x, e.y - 6, isBig ? 10 : 6, ['#38BDF8', '#FFC312', '#FB7185'], 60, 190, 4.5);
-    spawnPopup(e.x + randRange(-12, 12), e.y - e.radius - 10, `-${Math.round(dmg)}`, isBig ? '#FFC312' : '#FFFFFF', isBig ? 1.15 : 0.95);
+    spawnPopup(
+      e.x + randRange(-12, 12),
+      e.y - e.radius - 10,
+      isBig ? `💥-${Math.round(dmg)}` : `-${Math.round(dmg)}`,
+      isBig ? '#FFC312' : '#FFFFFF',
+      isBig ? 1.15 : 0.95,
+    );
     safeSfx('impact', { volume: 0.45, rate: randRange(0.92, 1.15) });
+
+    if (shatterStack > 0 && wasSlowed) {
+      const shatterR = 85 + 20 * shatterStack;
+      const shatterDmg = Math.round(dmg * 0.6 * shatterStack);
+      shockwaves.push({
+        x: e.x,
+        y: e.y,
+        radius: 14,
+        maxRadius: shatterR,
+        color: '#38BDF8',
+        life: 0.26,
+        maxLife: 0.26,
+      });
+      spawnParticles(e.x, e.y, 10, ['#BAE6FD', '#38BDF8', '#FFFFFF'], 70, 200, 4.5);
+      for (const other of [...enemies]) {
+        if (other !== e && other.hp > 0 && dist2(e.x, e.y, other.x, other.y) <= (shatterR + other.radius) * (shatterR + other.radius)) {
+          damageEnemy(other, shatterDmg, false, { fromShatter: true });
+        }
+      }
+    }
 
     if (e.hp <= 0) {
       const idx = enemies.indexOf(e);
       if (idx !== -1) enemies.splice(idx, 1);
 
+      state.kills += 1;
       state.ultCharge = Math.min(100, state.ultCharge + (e.type === 'boss' ? 40 : 10));
-      const woodDrop = e.woodDrop || 3;
-      const crystalDrop = e.crystalDrop || 2;
-      spawnLootBurst(e.x, e.y, woodDrop, crystalDrop);
+
+      if (currentMode === 'blitz') {
+        state.blitzScore += 25 + state.combo * 5;
+      } else {
+        const woodDrop = e.woodDrop || 3;
+        const crystalDrop = e.crystalDrop || 2;
+        spawnLootBurst(e.x, e.y, woodDrop, crystalDrop);
+      }
+
+      // 战意续航词条：每连击消灭 6 怪回血
+      const vampStack = getPerkStack('vamp_combo');
+      if (vampStack > 0) {
+        state.vampKillCounter += 1;
+        if (state.vampKillCounter >= 6) {
+          state.vampKillCounter = 0;
+          if (!hero.isDead) hero.hp = Math.min(hero.maxHp, hero.hp + 8 * vampStack);
+          base.hp = Math.min(base.maxHp, base.hp + 15 * vampStack);
+          spawnPopup(hero.x, hero.y - 68, `💖 战意续航 +${8 * vampStack}HP`, '#F43F5E', 1);
+        }
+      }
+
       spawnParticles(e.x, e.y, e.type === 'boss' ? 38 : 16, INK_PALETTE, 80, 280, e.type === 'boss' ? 8 : 5.5);
       addShake(e.type === 'boss' ? 14 : 4);
-      if (isBig) hitstopTimer = Math.max(hitstopTimer, 0.025);
+      if (isBig) hitstopTimer = Math.max(hitstopTimer, 0.02);
 
       if (e.type === 'boss') {
         waveCtrl.bossDefeated = true;
         spawnPopup(e.x, e.y - 50, '🎉 击败墨水大魔王!', '#FFC312', 1.4);
       }
       if (
+        currentMode === 'classic' &&
         state.day >= WORLD_CONFIG.totalDays &&
         state.phase === 'night' &&
         waveCtrl.bossSpawned &&
@@ -1212,6 +2266,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     hero.hp = Math.max(0, hero.hp - dmg);
     hero.flashTimer = 0.2;
     hero.invulnTimer = 0.35;
+    applySquash(hero, 0.8, 1.24, -hero.facing * 0.14);
     addShake(5);
     safeSfx('hurt', { volume: 0.65 });
     spawnPopup(hero.x, hero.y - 40, `-${Math.round(dmg)}`, '#EF4444', 1.05);
@@ -1227,24 +2282,35 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     emitStateChange(true);
   }
 
-  function damageBuildingOrBase(target, dmg) {
+  function damageBuildingOrBase(target, dmg, attacker = null) {
+    const thornStack = getPerkStack('thorn_wall');
     if (target === base) {
       base.hp = Math.max(0, base.hp - dmg);
       base.flashTimer = 0.14;
+      applySquash(base, 0.9, 1.12);
       spawnParticles(base.x + randRange(-30, 30), base.y + randRange(-20, 20), 6, ['#FB7185', '#FDE047'], 50, 140, 4);
-      if (base.hp <= 0 && state.phase !== 'defeat') {
-        finishGame(false);
+      if (thornStack > 0 && attacker && attacker.hp > 0) {
+        damageEnemy(attacker, 16 * thornStack, false);
+      }
+      if (base.hp <= 0 && state.phase !== 'defeat' && state.phase !== 'victory') {
+        // 无尽模式下基地被破结算 victory: true + waveReached，经典模式结算 defeat
+        finishGame(currentMode === 'endless');
       }
       emitStateChange(true);
       return;
     }
 
-    // Building slot
     const slot = pads.find((p) => p.building === target);
     if (!slot) return;
     target.hp -= dmg;
     target.flashTimer = 0.12;
+    applySquash(target, 0.84, 1.18);
     spawnParticles(slot.pad.x, slot.pad.y, 5, ['#FDBA74', '#94A3B8'], 40, 130, 4);
+
+    if (thornStack > 0 && target.type === 'wall' && attacker && attacker.hp > 0) {
+      damageEnemy(attacker, 16 * thornStack, false);
+    }
+
     if (target.hp <= 0) {
       spawnParticles(slot.pad.x, slot.pad.y, 18, ['#F97316', '#CBD5E1', '#FFFFFF'], 70, 220, 6);
       spawnPopup(slot.pad.x, slot.pad.y - 30, '建筑损毁!', '#FB7185', 1.05);
@@ -1268,10 +2334,256 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     return { x: entityX, y: entityY };
   }
 
+  function updateWindmillsAndTowers(dt, canAttackEnemies) {
+    const ocStack = getPerkStack('tower_overclock');
+    const overdriveMult = state.towerOverdriveTimer > 0 ? 2.0 : 1.0;
+    const speedMult = (1 + 0.28 * ocStack) * overdriveMult;
+    const rangeMult = 1 + 0.18 * ocStack;
+
+    for (const slot of pads) {
+      const b = slot.building;
+      if (!b) continue;
+      b.flashTimer = Math.max(0, b.flashTimer - dt);
+      b.muzzleFlashTimer = Math.max(0, (b.muzzleFlashTimer || 0) - dt);
+      b.recoil = Math.max(0, (b.recoil || 0) - dt * 5);
+      decaySquash(b, dt);
+
+      const cfg = BUILDINGS[b.type];
+      const lv = cfg.levels[b.level - 1];
+
+      if (b.type === 'windmill') {
+        b.spinAngle = (b.spinAngle || 0) + dt * (2.2 + b.level * 0.55) * overdriveMult;
+        b.cooldown -= dt * speedMult;
+        if (b.cooldown <= 0) {
+          b.cooldown = lv.rate || 10;
+          const outBonus = 1 + 0.25 * ocStack;
+          const wGain = Math.round((lv.incomeWood || 8) * outBonus);
+          const cGain = Math.round((lv.incomeCrystal || 6) * outBonus);
+          state.wood += wGain;
+          state.crystal += cGain;
+          applySquash(b, 1.16, 0.86);
+          safeActionSfx('windmill');
+          spawnParticles(slot.pad.x, slot.pad.y - 24, 10, ['#84CC16', '#FACC15', '#38BDF8'], 50, 140, 4);
+          spawnPopup(slot.pad.x, slot.pad.y - 46, `+${wGain}木 +${cGain}晶`, '#84CC16', 1.05);
+          emitStateChange(true);
+        }
+        continue;
+      }
+
+      if (b.type === 'frost') {
+        b.spinAngle = (b.spinAngle || 0) + dt * 1.8 * overdriveMult;
+      }
+
+      if (b.type === 'wall' || !canAttackEnemies) continue;
+
+      const effRange = lv.range * rangeMult;
+      b.cooldown -= dt * speedMult;
+
+      // 哨塔实时旋转瞄准最近敌人
+      let bestE = null;
+      let bestD2 = effRange * effRange;
+      for (const e of enemies) {
+        const d2 = dist2(slot.pad.x, slot.pad.y, e.x, e.y);
+        if (d2 <= bestD2) {
+          bestD2 = d2;
+          bestE = e;
+        }
+      }
+      if (bestE && b.type === 'turret') {
+        b.aimAngle = Math.atan2(bestE.y - (slot.pad.y - 16), bestE.x - slot.pad.x);
+      }
+
+      if (b.cooldown <= 0 && bestE) {
+        b.cooldown = lv.rate;
+        applySquash(b, 1.16, 0.86);
+        if (b.type === 'turret') {
+          const ang = Math.atan2(bestE.y - (slot.pad.y - 16), bestE.x - slot.pad.x);
+          b.aimAngle = ang;
+          b.recoil = 1;
+          b.muzzleFlashTimer = 0.09;
+
+          if (b.level >= 3 && b.branchId === 'sniper') {
+            // 穿透激光炮：直线贯穿整排怪
+            const beamLen = effRange * 1.25;
+            const ex = slot.pad.x + Math.cos(ang) * beamLen;
+            const ey = slot.pad.y - 16 + Math.sin(ang) * beamLen;
+            laserBeams.push({
+              x1: slot.pad.x + Math.cos(ang) * 18,
+              y1: slot.pad.y - 16 + Math.sin(ang) * 18,
+              x2: ex,
+              y2: ey,
+              color: '#38BDF8',
+              life: 0.16,
+              maxLife: 0.16,
+            });
+            safeActionSfx('lightning');
+            const sniperDmg = Math.round(lv.dmg * 2.1);
+            const ux = Math.cos(ang);
+            const uy = Math.sin(ang);
+            for (const e of [...enemies]) {
+              const rx = e.x - slot.pad.x;
+              const ry = e.y - (slot.pad.y - 16);
+              const proj = rx * ux + ry * uy;
+              if (proj >= 0 && proj <= beamLen) {
+                const perp = Math.abs(rx * -uy + ry * ux);
+                if (perp <= e.radius + 16) {
+                  damageEnemy(e, sniperDmg, true);
+                }
+              }
+            }
+          } else if (b.level >= 3 && b.branchId === 'spread') {
+            // 三联散射炮：一次 3 发扇形弹
+            [-0.22, 0, 0.22].forEach((offset) => {
+              const a = ang + offset;
+              projectiles.push({
+                id: nextEntityId++,
+                fromHero: false,
+                fromBuilding: true,
+                kind: 'turret_bolt',
+                x: slot.pad.x + Math.cos(a) * 16,
+                y: slot.pad.y - 18 + Math.sin(a) * 16,
+                vx: Math.cos(a) * 720,
+                vy: Math.sin(a) * 720,
+                radius: 7,
+                dmg: Math.round(lv.dmg * 0.78),
+                splash: lv.splash,
+                color: '#FACC15',
+                life: 0.78,
+                trail: [],
+              });
+            });
+          } else {
+            projectiles.push({
+              id: nextEntityId++,
+              fromHero: false,
+              fromBuilding: true,
+              kind: 'turret_bolt',
+              x: slot.pad.x + Math.cos(ang) * 14,
+              y: slot.pad.y - 18 + Math.sin(ang) * 14,
+              vx: Math.cos(ang) * 700,
+              vy: Math.sin(ang) * 700,
+              radius: 7,
+              dmg: lv.dmg,
+              splash: lv.splash,
+              color: b.level >= 3 ? '#FFC312' : '#0284C7',
+              life: 0.75,
+              trail: [],
+            });
+          }
+        } else if (b.type === 'frost') {
+          const isNova = b.level >= 3 && b.branchId === 'nova';
+          const isStorm = b.level >= 3 && b.branchId === 'storm';
+          const splashR = isNova ? Math.round(lv.splash * 1.45) : lv.splash;
+          const slowAmt = isNova ? 0.72 : lv.slow;
+
+          shockwaves.push({
+            x: bestE.x,
+            y: bestE.y,
+            radius: 16,
+            maxRadius: splashR,
+            color: isStorm ? '#60A5FA' : '#38BDF8',
+            life: 0.34,
+            maxLife: 0.34,
+          });
+          const targets = [...enemies];
+          for (const e of targets) {
+            if (dist2(bestE.x, bestE.y, e.x, e.y) <= (splashR + e.radius) * (splashR + e.radius)) {
+              e.slowTimer = isNova ? 3.0 : 2.4;
+              e.slowFactor = slowAmt;
+              if (isNova && e.type !== 'boss' && Math.random() < 0.35) {
+                e.freezeTimer = Math.max(e.freezeTimer || 0, 1.2);
+                spawnPopup(e.x, e.y - 36, '❄️ 冰冻!', '#BAE6FD', 0.9);
+              }
+              damageEnemy(e, lv.dmg, false);
+            }
+          }
+          if (isStorm) {
+            safeActionSfx('lightning');
+            triggerChainLightningFrom(bestE.x, bestE.y, bestE, 3, Math.round(lv.dmg * 0.9), '#60A5FA');
+          }
+        }
+      }
+    }
+  }
+
+  function updateFishDrones(dt) {
+    if (fishDrones.length === 0 || hero.isDead) return;
+    for (let i = 0; i < fishDrones.length; i++) {
+      const drone = fishDrones[i];
+      const ang = worldTime * 2.5 + drone.angleOffset;
+      const targetX = hero.x + Math.cos(ang) * 54;
+      const targetY = hero.y - 8 + Math.sin(ang) * 42;
+      drone.x += (targetX - drone.x) * Math.min(1, dt * 12);
+      drone.y += (targetY - drone.y) * Math.min(1, dt * 12);
+      decaySquash(drone, dt);
+      drone.cooldown -= dt;
+
+      if (drone.cooldown <= 0) {
+        // 小鱼无人机智能索敌：优先敌怪，否则只打正确的单词目标/金宝箱，绝不误伤错误选项
+        let best = null;
+        let bestD2 = 340 * 340;
+        for (const e of enemies) {
+          if (e.hp <= 0) continue;
+          const d2 = dist2(drone.x, drone.y, e.x, e.y);
+          if (d2 <= bestD2) {
+            bestD2 = d2;
+            best = e;
+          }
+        }
+        if (!best && (state.phase === 'day' || state.phase === 'blitz')) {
+          for (const t of dayTargets) {
+            if (!t.isCorrect || t.hp <= 0) continue;
+            const d2 = dist2(drone.x, drone.y, t.x, t.y);
+            if (d2 <= bestD2) {
+              bestD2 = d2;
+              best = t;
+            }
+          }
+        } else if (!best && state.phase === 'night') {
+          for (const c of wordCrates) {
+            if (!c.isCorrect || c.hp <= 0) continue;
+            const d2 = dist2(drone.x, drone.y, c.x, c.y);
+            if (d2 <= bestD2) {
+              bestD2 = d2;
+              best = c;
+            }
+          }
+        }
+
+        if (best) {
+          drone.cooldown = 0.72;
+          applySquash(drone, 1.24, 0.8);
+          const a = Math.atan2(best.y - drone.y, best.x - drone.x);
+          projectiles.push({
+            id: nextEntityId++,
+            fromHero: true,
+            kind: 'drone_bolt',
+            x: drone.x,
+            y: drone.y,
+            vx: Math.cos(a) * 660,
+            vy: Math.sin(a) * 660,
+            speed: 660,
+            radius: 6,
+            dmg: 14,
+            isCrit: false,
+            homing: 1,
+            splash: 0,
+            color: '#F97316',
+            life: 0.65,
+            trail: [],
+          });
+        } else {
+          drone.cooldown = 0.25;
+        }
+      }
+    }
+  }
+
   function update(dt) {
     worldTime += dt;
     nightAlpha += ((state.phase === 'night' ? 0.45 : 0) - nightAlpha) * Math.min(1, dt * 4);
     shakeMag = Math.max(0, shakeMag - dt * 28);
+    state.towerOverdriveTimer = Math.max(0, state.towerOverdriveTimer - dt);
 
     if (hitstopTimer > 0) {
       hitstopTimer = Math.max(0, hitstopTimer - dt);
@@ -1281,10 +2593,22 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     // 读取双端输入
     const snap = input?.getSnapshot ? input.getSnapshot(true) : { moveX: 0, moveY: 0 };
     if (snap.speakPressed) speakCurrentWord();
-    if (snap.quickBuildSlot === 1) buildAtActivePad('wall');
-    else if (snap.quickBuildSlot === 2) buildAtActivePad('turret');
-    else if (snap.quickBuildSlot === 3) buildAtActivePad('frost');
-    if (snap.buildPressed) smartInteractActivePad();
+    if (currentMode !== 'blitz') {
+      if (snap.quickBuildSlot === 1) buildAtActivePad('wall');
+      else if (snap.quickBuildSlot === 2) buildAtActivePad('turret');
+      else if (snap.quickBuildSlot === 3) buildAtActivePad('frost');
+      else if (snap.quickBuildSlot === 4) buildAtActivePad('windmill');
+      if (snap.demolishPressed) demolishActivePad();
+      if (snap.altUpgradePressed) {
+        if (activePad?.building && activePad.building.level === 2 && BUILDINGS[activePad.building.type]?.branches) {
+          const keys = Object.keys(BUILDINGS[activePad.building.type].branches);
+          upgradeActivePad(keys[1] || keys[0]);
+        } else {
+          upgradeActivePad();
+        }
+      }
+      if (snap.buildPressed) smartInteractActivePad();
+    }
     if (snap.rollPressed) triggerRollOrUlt();
 
     // 主角状态更新
@@ -1293,11 +2617,15 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     hero.rollCooldown = Math.max(0, hero.rollCooldown - dt);
     hero.invulnTimer = Math.max(0, hero.invulnTimer - dt);
     hero.flashTimer = Math.max(0, hero.flashTimer - dt);
+    decaySquash(hero, dt);
+    decaySquash(base, dt);
 
     for (let i = hero.afterimages.length - 1; i >= 0; i--) {
       hero.afterimages[i].life -= dt;
       if (hero.afterimages[i].life <= 0) hero.afterimages.splice(i, 1);
     }
+
+    const heroMoveSpeed = WORLD_CONFIG.heroSpeed * (1 + 0.1 * getPerkStack('rapid_fire'));
 
     if (hero.isDead) {
       hero.respawnTimer -= dt;
@@ -1305,6 +2633,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         hero.isDead = false;
         hero.hp = hero.maxHp;
         hero.invulnTimer = 1.6;
+        applySquash(hero, 0.78, 1.28);
         spawnParticles(hero.x, hero.y, 18, ['#84CC16', '#38BDF8', '#FFC312'], 70, 210, 5);
         spawnPopup(hero.x, hero.y - 45, '✨ 满血回归!', '#84CC16', 1.2);
       }
@@ -1315,27 +2644,48 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         hero.y += hero.rollDirY * WORLD_CONFIG.heroRollSpeed * dt;
         hero.moving = true;
         hero.afterimages.push({ x: hero.x, y: hero.y, facing: hero.facing, life: 0.16, maxLife: 0.16 });
+        if (hero.rollTimer <= 0) {
+          triggerDashNovaBurst(hero.x, hero.y);
+        }
       } else {
         const moveMag = Math.hypot(snap.moveX, snap.moveY);
         if (moveMag > 0.04) {
-          hero.x += snap.moveX * WORLD_CONFIG.heroSpeed * dt;
-          hero.y += snap.moveY * WORLD_CONFIG.heroSpeed * dt;
+          hero.x += snap.moveX * heroMoveSpeed * dt;
+          hero.y += snap.moveY * heroMoveSpeed * dt;
           hero.moving = true;
           hero.animTime += dt * (4 + moveMag * 5);
           if (Math.abs(snap.moveX) > 0.08) hero.facing = snap.moveX >= 0 ? 1 : -1;
           hero.aimAngle = Math.atan2(snap.moveY, snap.moveX);
+
+          // 跑动脚底小白尘
+          hero.dustTimer -= dt;
+          if (hero.dustTimer <= 0) {
+            hero.dustTimer = 0.09;
+            particles.push({
+              x: hero.x + randRange(-8, 8),
+              y: hero.y + 16,
+              vx: -snap.moveX * 35 + randRange(-14, 14),
+              vy: -randRange(10, 28),
+              color: '#F8FAFC',
+              radius: randRange(2.6, 4.2),
+              life: 0.24,
+              maxLife: 0.24,
+            });
+          }
         } else {
           hero.moving = false;
           hero.animTime += dt * 2;
         }
       }
 
-      // 基地与建筑碰撞推离（保留操作手感的轻推）
+      // 基地与建筑碰撞推离
       let pos = pushOutOfSolid(hero.x, hero.y, hero.radius, base.x, base.y, base.radius - 6);
-      for (const slot of pads) {
-        if (slot.building) {
-          const bRad = BUILDINGS[slot.building.type].radius - 6;
-          pos = pushOutOfSolid(pos.x, pos.y, hero.radius, slot.pad.x, slot.pad.y, bRad);
+      if (currentMode !== 'blitz') {
+        for (const slot of pads) {
+          if (slot.building) {
+            const bRad = BUILDINGS[slot.building.type].radius - 6;
+            pos = pushOutOfSolid(pos.x, pos.y, hero.radius, slot.pad.x, slot.pad.y, bRad);
+          }
         }
       }
       const clamped = clampToIsland(pos.x, pos.y, hero.radius);
@@ -1348,9 +2698,13 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       }
     }
 
+    updateFishDrones(dt);
     updateActivePad(false);
 
-    // 掉落物磁吸拾取
+    // 掉落物磁吸拾取（受全域磁吸词条加成）
+    const magnetStack = getPerkStack('giant_magnet');
+    const magnetR = 240 + magnetStack * 380;
+    const magnetR2 = magnetR * magnetR;
     for (let i = lootDrops.length - 1; i >= 0; i--) {
       const d = lootDrops[i];
       d.bobPhase += dt * 5;
@@ -1360,14 +2714,17 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       d.y += d.vy * dt;
 
       const dd2 = dist2(d.x, d.y, hero.x, hero.y);
-      if (!hero.isDead && dd2 <= 240 * 240) {
+      if (!hero.isDead && dd2 <= magnetR2) {
         const dist = Math.sqrt(dd2) || 1;
-        const pull = 560 * (1 - dist / 260 + 0.35);
+        const pull = (560 + magnetStack * 220) * (1 - dist / (magnetR + 20) + 0.4);
         d.x += ((hero.x - d.x) / dist) * pull * dt;
         d.y += ((hero.y - d.y) / dist) * pull * dt;
-        if (dist <= 28) {
+        if (dist <= 30) {
           if (d.kind === 'wood') state.wood += d.value;
           else state.crystal += d.value;
+          if (magnetStack > 0) {
+            hero.hp = Math.min(hero.maxHp, hero.hp + 2 * magnetStack);
+          }
           lootDrops.splice(i, 1);
           playPickupAudio();
           emitStateChange(true);
@@ -1378,27 +2735,29 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       if (d.life <= 0) lootDrops.splice(i, 1);
     }
 
-    // 白天逻辑
-    if (state.phase === 'day') {
+    // 白天 & 极速突袭单词靶更新
+    if (state.phase === 'day' || state.phase === 'blitz') {
       state.phaseTimer = Math.max(0, state.phaseTimer - dt);
       for (const t of dayTargets) {
         t.flashTimer = Math.max(0, t.flashTimer - dt);
         t.wobbleTimer = Math.max(0, t.wobbleTimer - dt);
+        decaySquash(t, dt);
         if (t.stunTimer > 0) {
           t.stunTimer -= dt;
           if (t.stunTimer <= 0) {
-            // 眩晕结束后刷新位置，避免原地重复误触
             const ang = randRange(0, Math.PI * 2);
             const cl = clampToIsland(t.anchorX + Math.cos(ang) * 90, t.anchorY + Math.sin(ang) * 90, 60);
-            if (dist2(cl.x, cl.y, base.x, base.y) > 250 * 250) {
+            if (dist2(cl.x, cl.y, base.x, base.y) > 220 * 220) {
               t.x = cl.x;
               t.y = cl.y;
             }
           }
         } else if (t.kind === 'word_slime') {
-          t.wanderAngle += dt * 1.1;
-          const nx = t.anchorX + Math.cos(t.wanderAngle) * 56;
-          const ny = t.anchorY + Math.sin(t.wanderAngle * 1.3) * 42;
+          t.wanderAngle += dt * (t.wanderSpeed || 1.1);
+          const rx = currentMode === 'blitz' ? 88 : 56;
+          const ry = currentMode === 'blitz' ? 66 : 42;
+          const nx = t.anchorX + Math.cos(t.wanderAngle) * rx;
+          const ny = t.anchorY + Math.sin(t.wanderAngle * 1.3) * ry;
           t.facing = nx >= t.x ? -1 : 1;
           const cl = clampToIsland(nx, ny, 45);
           t.x = cl.x;
@@ -1406,107 +2765,82 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         }
       }
 
-      if (state.phaseTimer <= 0) {
-        enterNightPhase();
+      if (state.phase === 'day') {
+        updateWindmillsAndTowers(dt, false);
+        if (state.phaseTimer <= 0) {
+          enterNightPhase();
+        }
+      } else if (state.phase === 'blitz') {
+        // 极速突袭：周围不断刷出追击小史莱姆
+        waveCtrl.spawnTimer -= dt;
+        if (waveCtrl.spawnTimer <= 0 && enemies.length < 14) {
+          waveCtrl.spawnTimer = 1.65;
+          const ang = randRange(0, Math.PI * 2);
+          const sp = clampToIsland(hero.x + Math.cos(ang) * 440, hero.y + Math.sin(ang) * 340, 35);
+          spawnEnemy('slime', sp.x, sp.y);
+        }
+        if (state.phaseTimer <= 0) {
+          finishGame(true);
+          return;
+        }
       }
     }
 
-    // 夜晚塔防逻辑
+    // 夜晚塔防逻辑（classic & endless）
     if (state.phase === 'night') {
       state.phaseTimer = Math.max(0, state.phaseTimer - dt);
 
-      // 1) 刷怪与第 3 夜 Boss
-      if (state.day === 3 && !waveCtrl.bossSpawned && state.phaseTimer <= currentDiff.nightSec - 2.5) {
+      // 夜间空投「单词金宝箱」（每 11s 一对）
+      waveCtrl.crateTimer -= dt;
+      if (waveCtrl.crateTimer <= 0 && wordCrates.length === 0) {
+        waveCtrl.crateTimer = 11.0;
+        spawnNightWordCrates();
+      }
+      for (const c of wordCrates) {
+        c.flashTimer = Math.max(0, c.flashTimer - dt);
+        c.stunTimer = Math.max(0, c.stunTimer - dt);
+        c.bobPhase += dt * 4.5;
+        decaySquash(c, dt);
+      }
+
+      const activeWave = currentMode === 'endless' ? state.wave : state.day;
+      const shouldSpawnBoss =
+        (currentMode === 'classic' && state.day === 3) ||
+        (currentMode === 'endless' && state.wave % 3 === 0);
+      const nightDuration = currentMode === 'endless' ? 28 : currentDiff.nightSec;
+
+      if (shouldSpawnBoss && !waveCtrl.bossSpawned && state.phaseTimer <= nightDuration - 2.5) {
         waveCtrl.bossSpawned = true;
         spawnEnemy('boss');
+        safeActionSfx('boss_roar');
         safeSfx('shield', { volume: 0.85, rate: 0.8 });
         addShake(9);
         spawnPopup(base.x, base.y - 120, '⚠️ 墨水大魔王登场!', '#EF4444', 1.4);
       }
 
-      if (state.phaseTimer > 3.5) {
+      if (state.phaseTimer > 3.0) {
         waveCtrl.spawnTimer -= dt;
         if (waveCtrl.spawnTimer <= 0) {
           waveCtrl.spawnTimer = waveCtrl.spawnInterval;
-          const batch = state.day === 1 ? 1 : state.day === 2 ? (waveCtrl.spawnedCount % 3 === 0 ? 2 : 1) : 2;
+          const batch = activeWave === 1 ? 1 : activeWave === 2 ? (waveCtrl.spawnedCount % 3 === 0 ? 2 : 1) : Math.min(4, 2 + Math.floor((activeWave - 3) / 2));
           for (let i = 0; i < batch; i++) {
             const type =
-              state.day === 1
+              activeWave === 1
                 ? 'slime'
-                : state.day === 2
-                  ? Math.random() < 0.42 ? 'imp' : 'slime'
-                  : Math.random() < 0.48 ? 'imp' : 'slime';
+                : Math.random() < Math.min(0.55, 0.35 + activeWave * 0.05)
+                  ? 'imp'
+                  : 'slime';
             spawnEnemy(type);
             waveCtrl.spawnedCount += 1;
           }
         }
       }
 
-      // 2) 防御塔自动索敌开火
-      for (const slot of pads) {
-        const b = slot.building;
-        if (!b) continue;
-        b.flashTimer = Math.max(0, b.flashTimer - dt);
-        if (b.type === 'wall') continue;
+      updateWindmillsAndTowers(dt, true);
+    }
 
-        const cfg = BUILDINGS[b.type];
-        const lv = cfg.levels[b.level - 1];
-        b.cooldown -= dt;
-        if (b.cooldown <= 0 && enemies.length > 0) {
-          let bestE = null;
-          let bestD2 = lv.range * lv.range;
-          for (const e of enemies) {
-            const d2 = dist2(slot.pad.x, slot.pad.y, e.x, e.y);
-            if (d2 <= bestD2) {
-              bestD2 = d2;
-              bestE = e;
-            }
-          }
-          if (bestE) {
-            b.cooldown = lv.rate;
-            if (b.type === 'turret') {
-              const ang = Math.atan2(bestE.y - slot.pad.y, bestE.x - slot.pad.x);
-              projectiles.push({
-                id: nextEntityId++,
-                fromHero: false,
-                fromBuilding: true,
-                kind: 'turret_bolt',
-                x: slot.pad.x,
-                y: slot.pad.y - 18,
-                vx: Math.cos(ang) * 700,
-                vy: Math.sin(ang) * 700,
-                radius: 7,
-                dmg: lv.dmg,
-                splash: lv.splash,
-                color: b.level >= 3 ? '#FFC312' : '#0284C7',
-                life: 0.75,
-                trail: [],
-              });
-            } else if (b.type === 'frost') {
-              // 寒冰减速塔：冰霜星环范围伤害 + 减速
-              shockwaves.push({
-                x: bestE.x,
-                y: bestE.y,
-                radius: 16,
-                maxRadius: lv.splash,
-                color: '#38BDF8',
-                life: 0.34,
-                maxLife: 0.34,
-              });
-              const targets = [...enemies];
-              for (const e of targets) {
-                if (dist2(bestE.x, bestE.y, e.x, e.y) <= (lv.splash + e.radius) * (lv.splash + e.radius)) {
-                  e.slowTimer = 2.4;
-                  e.slowFactor = lv.slow;
-                  damageEnemy(e, lv.dmg, false);
-                }
-              }
-            }
-          }
-        }
-      }
-
-      // 3) 怪物寻路、Boids 分离力、障碍切向绕行与攻击
+    // 怪物寻路、Boids 分离力、障碍切向绕行与攻击（night 与 blitz 共用，blitz 下专注追击主角）
+    if (state.phase === 'night' || state.phase === 'blitz') {
       const eSnapshot = [...enemies];
       for (const e of eSnapshot) {
         if (e.hp <= 0) continue;
@@ -1516,8 +2850,13 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         e.slowTimer = Math.max(0, e.slowTimer - dt);
         if (e.slowTimer <= 0) e.slowFactor = 0;
         e.attackCooldown = Math.max(0, e.attackCooldown - dt);
+        decaySquash(e, dt);
 
-        // Boss 蓄力红圈砸地与召唤小怪
+        if ((e.freezeTimer || 0) > 0) {
+          e.freezeTimer = Math.max(0, e.freezeTimer - dt);
+          continue;
+        }
+
         if (e.type === 'boss') {
           e.summonTimer -= dt;
           if (e.summonTimer <= 0 && enemies.length < 18) {
@@ -1530,7 +2869,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
           if (e.slamCharge > 0) {
             e.slamCharge -= dt;
             if (e.slamCharge <= 0) {
-              // 砸地爆发
               const slamR = 132;
               shockwaves.push({
                 x: e.x,
@@ -1547,15 +2885,15 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
                 damageHero(Math.round(e.dmg * 1.25));
               }
               if (dist2(base.x, base.y, e.x, e.y) <= (slamR + base.radius) * (slamR + base.radius)) {
-                damageBuildingOrBase(base, Math.round(e.dmg * 1.25));
+                damageBuildingOrBase(base, Math.round(e.dmg * 1.25), e);
               }
               for (const slot of pads) {
                 if (slot.building && dist2(slot.pad.x, slot.pad.y, e.x, e.y) <= (slamR + 36) * (slamR + 36)) {
-                  damageBuildingOrBase(slot.building, Math.round(e.dmg * 1.25));
+                  damageBuildingOrBase(slot.building, Math.round(e.dmg * 1.25), e);
                 }
               }
             }
-            continue; // 蓄力期间原地不动
+            continue;
           }
 
           e.slamTimer -= dt;
@@ -1567,31 +2905,41 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
           }
         }
 
-        // 目标优先级：近身主角 < 150px -> 阻路城墙/近距离建筑 -> 基地
+        // 目标优先级：blitz 只追主角；night 近身主角 <150px -> 风车(高优先级美味目标!) / 城墙 / 建筑 -> 基地
         let targetObj = base;
         let targetX = base.x;
         let targetY = base.y;
         let targetRadius = base.radius;
 
-        const heroD2 = !hero.isDead ? dist2(e.x, e.y, hero.x, hero.y) : Infinity;
-        if (heroD2 < 150 * 150) {
+        if (state.phase === 'blitz') {
           targetObj = hero;
           targetX = hero.x;
           targetY = hero.y;
           targetRadius = hero.radius;
         } else {
-          let bestScore = Math.hypot(base.x - e.x, base.y - e.y);
-          for (const slot of pads) {
-            if (!slot.building) continue;
-            const d = Math.hypot(slot.pad.x - e.x, slot.pad.y - e.y);
-            // 城墙自带 -70 优先级吸引仇恨；仅当建筑明显比基地近或处于阻路半区时转火
-            const score = d + (slot.building.type === 'wall' ? -70 : 0);
-            if (d < 260 && score < bestScore) {
-              bestScore = score;
-              targetObj = slot.building;
-              targetX = slot.pad.x;
-              targetY = slot.pad.y;
-              targetRadius = BUILDINGS[slot.building.type].radius;
+          const heroD2 = !hero.isDead ? dist2(e.x, e.y, hero.x, hero.y) : Infinity;
+          if (heroD2 < 150 * 150) {
+            targetObj = hero;
+            targetX = hero.x;
+            targetY = hero.y;
+            targetRadius = hero.radius;
+          } else {
+            let bestScore = Math.hypot(base.x - e.x, base.y - e.y);
+            for (const slot of pads) {
+              if (!slot.building) continue;
+              const d = Math.hypot(slot.pad.x - e.x, slot.pad.y - e.y);
+              const bType = slot.building.type;
+              // 阳光风车最招怪物眼红(-95优先级)，城墙其次(-70)
+              const bias = bType === 'windmill' ? -95 : bType === 'wall' ? -70 : 0;
+              const detectRange = bType === 'windmill' ? 380 : 260;
+              const score = d + bias;
+              if (d < detectRange && score < bestScore) {
+                bestScore = score;
+                targetObj = slot.building;
+                targetX = slot.pad.x;
+                targetY = slot.pad.y;
+                targetRadius = BUILDINGS[bType].radius;
+              }
             }
           }
         }
@@ -1602,9 +2950,9 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         e.facingLeft = dx <= 0;
 
         if (distToTarget <= targetRadius + e.range) {
-          // 攻击目标
           if (e.attackCooldown <= 0) {
             e.attackCooldown = e.attackRate;
+            applySquash(e, 1.2, 0.82);
             if (e.type === 'imp') {
               const ang = Math.atan2(dy, dx);
               projectiles.push({
@@ -1624,15 +2972,13 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
               });
             } else {
               if (targetObj === hero) damageHero(e.dmg);
-              else damageBuildingOrBase(targetObj, e.dmg);
+              else damageBuildingOrBase(targetObj, e.dmg, e);
             }
           }
         } else {
-          // Seek + Boids 同伴分离 + 障碍圆切向绕行 Steering
           let steerX = dx / distToTarget;
           let steerY = dy / distToTarget;
 
-          // Boids 分离力
           let sepX = 0;
           let sepY = 0;
           for (const other of enemies) {
@@ -1649,26 +2995,26 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
             }
           }
 
-          // 障碍圆切向绕行（避免卡死在非目标建筑边缘）
           let avoidX = 0;
           let avoidY = 0;
-          for (const slot of pads) {
-            if (!slot.building || slot.building === targetObj) continue;
-            const bRad = BUILDINGS[slot.building.type].radius;
-            const ax = e.x - slot.pad.x;
-            const ay = e.y - slot.pad.y;
-            const safeR = e.radius + bRad + 22;
-            const ad2 = ax * ax + ay * ay;
-            if (ad2 > 0.001 && ad2 < safeR * safeR) {
-              const ad = Math.sqrt(ad2);
-              const nx = ax / ad;
-              const ny = ay / ad;
-              // 取切向向量与外推向量结合，保证顺滑绕开
-              const tx = -ny;
-              const ty = nx;
-              const side = tx * steerX + ty * steerY >= 0 ? 1 : -1;
-              avoidX += nx * 0.9 + tx * side * 1.1;
-              avoidY += ny * 0.9 + ty * side * 1.1;
+          if (state.phase === 'night') {
+            for (const slot of pads) {
+              if (!slot.building || slot.building === targetObj) continue;
+              const bRad = BUILDINGS[slot.building.type].radius;
+              const ax = e.x - slot.pad.x;
+              const ay = e.y - slot.pad.y;
+              const safeR = e.radius + bRad + 22;
+              const ad2 = ax * ax + ay * ay;
+              if (ad2 > 0.001 && ad2 < safeR * safeR) {
+                const ad = Math.sqrt(ad2);
+                const nx = ax / ad;
+                const ny = ay / ad;
+                const tx = -ny;
+                const ty = nx;
+                const side = tx * steerX + ty * steerY >= 0 ? 1 : -1;
+                avoidX += nx * 0.9 + tx * side * 1.1;
+                avoidY += ny * 0.9 + ty * side * 1.1;
+              }
             }
           }
 
@@ -1685,35 +3031,110 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         }
       }
 
-      // 4) 夜晚结束判定
-      if (state.day < WORLD_CONFIG.totalDays) {
-        if (state.phaseTimer <= 0) {
-          // 黎明到来，剩余零散小怪退散
-          for (const straggler of enemies) {
-            spawnParticles(straggler.x, straggler.y, 8, ['#BAE6FD', '#FFFFFF'], 40, 120, 4);
+      // 夜晚结束判定
+      if (state.phase === 'night') {
+        if (currentMode === 'endless') {
+          if (state.phaseTimer <= 0 && (!waveCtrl.bossSpawned || waveCtrl.bossDefeated)) {
+            for (const straggler of enemies) {
+              spawnParticles(straggler.x, straggler.y, 8, ['#BAE6FD', '#FFFFFF'], 40, 120, 4);
+            }
+            enterDayPhase(state.wave + 1, { triggerPerks: true });
           }
-          enterDayPhase(state.day + 1);
-        }
-      } else {
-        // 第 3 夜：Boss 被击败且时间到或全场清零 -> 胜利
-        if (waveCtrl.bossSpawned && waveCtrl.bossDefeated) {
-          if (enemies.length === 0 || state.phaseTimer <= 0) {
-            enemies = [];
-            finishGame(true);
-            return;
+        } else {
+          if (state.day < WORLD_CONFIG.totalDays) {
+            if (state.phaseTimer <= 0) {
+              for (const straggler of enemies) {
+                spawnParticles(straggler.x, straggler.y, 8, ['#BAE6FD', '#FFFFFF'], 40, 120, 4);
+              }
+              enterDayPhase(state.day + 1, { triggerPerks: true });
+            }
+          } else {
+            if (waveCtrl.bossSpawned && waveCtrl.bossDefeated) {
+              if (enemies.length === 0 || state.phaseTimer <= 0) {
+                enemies = [];
+                finishGame(true);
+                return;
+              }
+            }
           }
         }
       }
     }
 
-    // 子弹更新
+    // 子弹更新（含追踪弯道、回旋镖往返穿透、冰霜球溅射减速、闪电链附魔）
+    const chainPerkStack = getPerkStack('chain_bolt');
     for (let i = projectiles.length - 1; i >= 0; i--) {
       const p = projectiles[i];
       p.trail.push({ x: p.x, y: p.y });
       if (p.trail.length > 5) p.trail.shift();
 
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
+      if (p.kind === 'boomerang') {
+        p.spinAngle = (p.spinAngle || 0) + dt * 18;
+        if (!p.returning) {
+          const stepX = p.vx * dt;
+          const stepY = p.vy * dt;
+          p.x += stepX;
+          p.y += stepY;
+          p.traveled += Math.hypot(stepX, stepY);
+          if (p.traveled >= p.maxDist) {
+            p.returning = true;
+          }
+        } else {
+          const dx = hero.x - p.x;
+          const dy = hero.y - p.y;
+          const distToHero = Math.hypot(dx, dy) || 1;
+          if (distToHero <= 28) {
+            projectiles.splice(i, 1);
+            continue;
+          }
+          const spd = p.speed * 1.15;
+          p.vx = (dx / distToHero) * spd;
+          p.vy = (dy / distToHero) * spd;
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+        }
+      } else {
+        // 彩虹追踪弹弯道制导
+        if (p.fromHero && p.homing > 0) {
+          let aim = null;
+          let bestD2 = (220 + p.homing * 80) ** 2;
+          if (state.phase === 'day' || state.phase === 'blitz') {
+            for (const t of dayTargets) {
+              if (!t.isCorrect || t.hp <= 0 || t.stunTimer > 0) continue;
+              const d2 = dist2(p.x, p.y, t.x, t.y);
+              if (d2 < bestD2) {
+                bestD2 = d2;
+                aim = t;
+              }
+            }
+          }
+          if (!aim && (state.phase === 'night' || state.phase === 'blitz')) {
+            for (const e of enemies) {
+              if (e.hp <= 0) continue;
+              const d2 = dist2(p.x, p.y, e.x, e.y);
+              if (d2 < bestD2) {
+                bestD2 = d2;
+                aim = e;
+              }
+            }
+          }
+          if (aim) {
+            const desired = Math.atan2(aim.y - p.y, aim.x - p.x);
+            const cur = Math.atan2(p.vy, p.vx);
+            let diff = desired - cur;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            const maxTurn = (4.8 + p.homing * 2.2) * dt;
+            const nextAng = cur + clamp(diff, -maxTurn, maxTurn);
+            const spd = Math.hypot(p.vx, p.vy) || p.speed || 650;
+            p.vx = Math.cos(nextAng) * spd;
+            p.vy = Math.sin(nextAng) * spd;
+          }
+        }
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+      }
+
       p.life -= dt;
       if (p.life <= 0) {
         projectiles.splice(i, 1);
@@ -1721,63 +3142,132 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       }
 
       if (p.fromHero || p.fromBuilding) {
-        let hit = false;
-        if (p.fromHero && state.phase === 'day') {
-          for (const t of dayTargets) {
-            if (t.hp <= 0 || t.stunTimer > 0) continue;
-            if (dist2(p.x, p.y, t.x, t.y) <= (p.radius + t.radius) * (p.radius + t.radius)) {
-              damageDayTarget(t, p.dmg);
-              hit = true;
-              break;
-            }
-          }
-        } else if (state.phase === 'night') {
-          for (const e of enemies) {
-            if (e.hp <= 0) continue;
-            if (dist2(p.x, p.y, e.x, e.y) <= (p.radius + e.radius) * (p.radius + e.radius)) {
-              if (p.splash > 0) {
-                const snapE = [...enemies];
-                for (const other of snapE) {
-                  if (dist2(p.x, p.y, other.x, other.y) <= (p.splash + other.radius) * (p.splash + other.radius)) {
-                    damageEnemy(other, other === e ? p.dmg : Math.round(p.dmg * 0.55), other === e);
-                  }
+        let consume = false;
+
+        const handleProjectileImpact = (ent, entType) => {
+          if (p.kind === 'frost_orb') {
+            shockwaves.push({
+              x: p.x,
+              y: p.y,
+              radius: 14,
+              maxRadius: p.splash,
+              color: '#38BDF8',
+              life: 0.3,
+              maxLife: 0.3,
+            });
+            if (entType === 'enemy') {
+              for (const other of [...enemies]) {
+                if (dist2(p.x, p.y, other.x, other.y) <= (p.splash + other.radius) * (p.splash + other.radius)) {
+                  other.slowTimer = Math.max(other.slowTimer, p.slowDur || 2.4);
+                  other.slowFactor = Math.max(other.slowFactor, p.slowAmt || 0.45);
+                  damageEnemy(other, other === ent ? p.dmg : Math.round(p.dmg * 0.65), other === ent && p.isCrit);
                 }
-              } else {
-                damageEnemy(e, p.dmg, false);
               }
-              hit = true;
+            } else if (entType === 'day') {
+              damageDayTarget(ent, p.dmg);
+            } else if (entType === 'crate') {
+              damageWordCrate(ent, p.dmg);
+            }
+          } else if (p.splash > 0 && entType === 'enemy') {
+            for (const other of [...enemies]) {
+              if (dist2(p.x, p.y, other.x, other.y) <= (p.splash + other.radius) * (p.splash + other.radius)) {
+                damageEnemy(other, other === ent ? p.dmg : Math.round(p.dmg * 0.55), other === ent && (p.isCrit || false));
+              }
+            }
+          } else {
+            if (entType === 'day') damageDayTarget(ent, p.dmg);
+            else if (entType === 'crate') damageWordCrate(ent, p.dmg);
+            else if (entType === 'enemy') damageEnemy(ent, p.dmg, Boolean(p.isCrit));
+          }
+
+          if (p.fromHero && chainPerkStack > 0) {
+            triggerChainLightningFrom(ent.x, ent.y, ent, chainPerkStack * 2, Math.round(p.dmg * 0.45), '#FACC15');
+          }
+        };
+
+        if (p.fromHero && (state.phase === 'day' || state.phase === 'blitz')) {
+          for (const t of [...dayTargets]) {
+            if (t.hp <= 0 || t.stunTimer > 0) continue;
+            if (p.kind === 'boomerang') {
+              const hitSet = p.returning ? p.hitBackIds : p.hitOutIds;
+              if (hitSet.has(t.id)) continue;
+              if (dist2(p.x, p.y, t.x, t.y) <= (p.radius + t.radius) * (p.radius + t.radius)) {
+                hitSet.add(t.id);
+                handleProjectileImpact(t, 'day');
+              }
+            } else if (dist2(p.x, p.y, t.x, t.y) <= (p.radius + t.radius) * (p.radius + t.radius)) {
+              handleProjectileImpact(t, 'day');
+              consume = true;
               break;
             }
           }
         }
-        if (hit) {
+
+        if (!consume && (state.phase === 'night' || state.phase === 'blitz')) {
+          for (const e of [...enemies]) {
+            if (e.hp <= 0) continue;
+            if (p.kind === 'boomerang') {
+              const hitSet = p.returning ? p.hitBackIds : p.hitOutIds;
+              if (hitSet.has(e.id)) continue;
+              if (dist2(p.x, p.y, e.x, e.y) <= (p.radius + e.radius) * (p.radius + e.radius)) {
+                hitSet.add(e.id);
+                handleProjectileImpact(e, 'enemy');
+              }
+            } else if (dist2(p.x, p.y, e.x, e.y) <= (p.radius + e.radius) * (p.radius + e.radius)) {
+              handleProjectileImpact(e, 'enemy');
+              consume = true;
+              break;
+            }
+          }
+        }
+
+        if (!consume && p.fromHero && state.phase === 'night') {
+          for (const c of [...wordCrates]) {
+            if (c.hp <= 0 || c.stunTimer > 0) continue;
+            if (p.kind === 'boomerang') {
+              const hitSet = p.returning ? p.hitBackIds : p.hitOutIds;
+              if (hitSet.has(c.id)) continue;
+              if (dist2(p.x, p.y, c.x, c.y) <= (p.radius + c.radius) * (p.radius + c.radius)) {
+                hitSet.add(c.id);
+                handleProjectileImpact(c, 'crate');
+              }
+            } else if (dist2(p.x, p.y, c.x, c.y) <= (p.radius + c.radius) * (p.radius + c.radius)) {
+              handleProjectileImpact(c, 'crate');
+              consume = true;
+              break;
+            }
+          }
+        }
+
+        if (consume) {
           projectiles.splice(i, 1);
         }
       } else {
-        // 敌方弹幕
         if (!hero.isDead && dist2(p.x, p.y, hero.x, hero.y) <= (p.radius + hero.radius) * (p.radius + hero.radius)) {
           damageHero(p.dmg);
           projectiles.splice(i, 1);
           continue;
         }
-        if (dist2(p.x, p.y, base.x, base.y) <= (p.radius + base.radius) * (p.radius + base.radius)) {
-          damageBuildingOrBase(base, p.dmg);
-          projectiles.splice(i, 1);
-          continue;
-        }
-        for (const slot of pads) {
-          if (!slot.building) continue;
-          const bRad = BUILDINGS[slot.building.type].radius;
-          if (dist2(p.x, p.y, slot.pad.x, slot.pad.y) <= (p.radius + bRad) * (p.radius + bRad)) {
-            damageBuildingOrBase(slot.building, p.dmg);
+        if (state.phase === 'night') {
+          if (dist2(p.x, p.y, base.x, base.y) <= (p.radius + base.radius) * (p.radius + base.radius)) {
+            damageBuildingOrBase(base, p.dmg);
             projectiles.splice(i, 1);
-            break;
+            continue;
+          }
+          for (const slot of pads) {
+            if (!slot.building) continue;
+            const bRad = BUILDINGS[slot.building.type].radius;
+            if (dist2(p.x, p.y, slot.pad.x, slot.pad.y) <= (p.radius + bRad) * (p.radius + bRad)) {
+              damageBuildingOrBase(slot.building, p.dmg);
+              projectiles.splice(i, 1);
+              break;
+            }
           }
         }
       }
     }
 
-    // 剑气、冲击波、粒子、飘字衰减
+    // 剑气、冲击波、闪电弧、激光束、粒子、飘字衰减
     for (let i = slashArcs.length - 1; i >= 0; i--) {
       slashArcs[i].life -= dt;
       if (slashArcs[i].life <= 0) slashArcs.splice(i, 1);
@@ -1788,6 +3278,14 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       const t = 1 - s.life / s.maxLife;
       s.radius = 20 + (s.maxRadius - 20) * t;
       if (s.life <= 0) shockwaves.splice(i, 1);
+    }
+    for (let i = lightningArcs.length - 1; i >= 0; i--) {
+      lightningArcs[i].life -= dt;
+      if (lightningArcs[i].life <= 0) lightningArcs.splice(i, 1);
+    }
+    for (let i = laserBeams.length - 1; i >= 0; i--) {
+      laserBeams[i].life -= dt;
+      if (laserBeams[i].life <= 0) laserBeams.splice(i, 1);
     }
     for (let i = particles.length - 1; i >= 0; i--) {
       const pt = particles[i];
@@ -1831,7 +3329,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     }
   }
 
-  // ---------- 13. Switch 卡通矢量兜底与渲染管线 ----------
+  // ---------- 13. Switch 卡通矢量兜底与 60FPS 裁剪渲染管线 ----------
   function drawShadow(x, y, rx, ry) {
     ctx.save();
     ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
@@ -1841,21 +3339,29 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     ctx.restore();
   }
 
-  function drawSpriteOrFallback(img, x, y, size, flipX, fallbackFn, flash = false) {
+  // 零滤镜开销！使用 squash 弹性形变 + 轻量半透明白高亮椭圆叠加表现受击闪白
+  function drawSpriteOrFallback(img, x, y, size, flipX, fallbackFn, flash = false, sx = 1, sy = 1, tilt = 0) {
     ctx.save();
     ctx.translate(x, y);
-    if (flipX) ctx.scale(-1, 1);
+    if (tilt) ctx.rotate(tilt);
+    ctx.scale((flipX ? -1 : 1) * sx, sy);
 
     if (isImgReady(img)) {
-      if (flash) {
-        ctx.filter = 'brightness(1.68) contrast(1.08)';
-      }
       ctx.drawImage(img, -size * 0.5, -size * 0.5, size, size);
       if (flash) {
-        ctx.filter = 'none';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, size * 0.34, size * 0.34, 0, 0, Math.PI * 2);
+        ctx.fill();
       }
     } else {
       fallbackFn(flash);
+      if (flash) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, size * 0.3, size * 0.3, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
     ctx.restore();
   }
@@ -1865,22 +3371,38 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     const h = WORLD_CONFIG.height;
     const m = WORLD_CONFIG.coastMargin;
 
-    // 1. 晴空海面背景
-    const seaGrad = ctx.createLinearGradient(0, 0, 0, h);
-    seaGrad.addColorStop(0, '#38BDF8');
-    seaGrad.addColorStop(0.5, '#0EA5E9');
-    seaGrad.addColorStop(1, '#0284C7');
-    ctx.fillStyle = seaGrad;
-    ctx.fillRect(0, 0, w, h);
+    const sx = clamp(Math.floor(vpLeft - 16), 0, w);
+    const sy = clamp(Math.floor(vpTop - 16), 0, h);
+    const ex = clamp(Math.ceil(vpRight + 16), 0, w);
+    const ey = clamp(Math.ceil(vpBottom + 16), 0, h);
+    const sw = ex - sx;
+    const sh = ey - sy;
 
-    // 海面波纹动画
+    // 1. 离屏地形切片极速绘制（仅拷贝当前视口内像素）
+    if (terrainReady && terrainCanvas && sw > 0 && sh > 0) {
+      ctx.drawImage(terrainCanvas, sx, sy, sw, sh, sx, sy, sw, sh);
+    } else {
+      ctx.fillStyle = '#0EA5E9';
+      ctx.fillRect(0, 0, w, h);
+      drawRoundedRectPath(ctx, m, m, w - m * 2, h - m * 2, 175);
+      ctx.fillStyle = '#FDE68A';
+      ctx.fill();
+      const gm = m + 42;
+      drawRoundedRectPath(ctx, gm, gm, w - gm * 2, h - gm * 2, 145);
+      ctx.fillStyle = '#7ED957';
+      ctx.fill();
+    }
+
+    // 2. 仅绘制视口内的动态海浪波纹
     ctx.save();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
     ctx.lineWidth = 4;
     ctx.lineCap = 'round';
     const waveOffset = Math.sin(worldTime * 1.8) * 14;
-    for (let wy = 70; wy < h; wy += 140) {
-      for (let wx = 70; wx < w; wx += 220) {
+    const startWy = Math.max(70, Math.floor((sy - 40) / 140) * 140 + 70);
+    const startWx = Math.max(70, Math.floor((sx - 40) / 220) * 220 + 70);
+    for (let wy = startWy; wy < Math.min(h, ey + 40); wy += 140) {
+      for (let wx = startWx; wx < Math.min(w, ex + 40); wx += 220) {
         if (wx > m + 20 && wx < w - m - 20 && wy > m + 20 && wy < h - m - 20) continue;
         ctx.beginPath();
         ctx.arc(wx + waveOffset, wy, 26, Math.PI * 0.15, Math.PI * 0.85);
@@ -1889,104 +3411,13 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     }
     ctx.restore();
 
-    // 2. 白色浪花海岸线
-    const foamExpand = 14 + Math.sin(worldTime * 3) * 5;
-    drawRoundedRectPath(ctx, m - foamExpand, m - foamExpand, w - (m - foamExpand) * 2, h - (m - foamExpand) * 2, 190);
-    ctx.fillStyle = 'rgba(240, 249, 255, 0.82)';
-    ctx.fill();
+    if (currentMode === 'blitz') return;
 
-    // 3. 金色沙滩
-    drawRoundedRectPath(ctx, m, m, w - m * 2, h - m * 2, 175);
-    ctx.fillStyle = '#FDE68A';
-    ctx.fill();
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = '#F59E0B';
-    ctx.stroke();
-
-    // 4. 内圈绿草地（tile 贴图或高亮草地兜底）
-    const gm = m + 42;
-    ctx.save();
-    drawRoundedRectPath(ctx, gm, gm, w - gm * 2, h - gm * 2, 145);
-    ctx.clip();
-    if (assets.grassPattern) {
-      ctx.fillStyle = assets.grassPattern;
-      ctx.fillRect(gm, gm, w - gm * 2, h - gm * 2);
-    } else {
-      ctx.fillStyle = '#7ED957';
-      ctx.fillRect(gm, gm, w - gm * 2, h - gm * 2);
-      // 轻质草皮网格质感
-      ctx.fillStyle = 'rgba(132, 204, 22, 0.35)';
-      for (let gx = gm; gx < w - gm; gx += 120) {
-        for (let gy = gm; gy < h - gm; gy += 120) {
-          if (((gx + gy) / 120) % 2 === 0) {
-            ctx.fillRect(gx, gy, 120, 120);
-          }
-        }
-      }
-    }
-    ctx.restore();
-
-    // 草地边描边
-    drawRoundedRectPath(ctx, gm, gm, w - gm * 2, h - gm * 2, 145);
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = '#65A30D';
-    ctx.stroke();
-
-    // 5. 小花小草装饰
-    for (const fl of decorFlowers) {
-      ctx.fillStyle = fl.color;
-      ctx.beginPath();
-      ctx.arc(fl.x, fl.y, fl.size, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#F59E0B';
-      ctx.beginPath();
-      ctx.arc(fl.x, fl.y, fl.size * 0.38, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // 6. 温暖砂石小路（基地广场连向 8 个基座）
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = '#F59E0B';
-    ctx.lineWidth = 42;
+    // 3. 8 个基座圆盘（视口外裁剪）
+    const padImg = assets.buildingsLv3[3];
+    const padImgReady = isImgReady(padImg);
     for (const slot of pads) {
-      ctx.beginPath();
-      ctx.moveTo(base.x, base.y);
-      ctx.lineTo(slot.pad.x, slot.pad.y);
-      ctx.stroke();
-    }
-    ctx.strokeStyle = '#FEF3C7';
-    ctx.lineWidth = 34;
-    for (const slot of pads) {
-      ctx.beginPath();
-      ctx.moveTo(base.x, base.y);
-      ctx.lineTo(slot.pad.x, slot.pad.y);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // 7. 中央圆形石板基地广场
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(base.x, base.y, 165, 0, Math.PI * 2);
-    ctx.fillStyle = '#FEF3C7';
-    ctx.fill();
-    ctx.lineWidth = 5;
-    ctx.strokeStyle = '#D97706';
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(base.x, base.y, 126, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(217, 119, 6, 0.35)';
-    ctx.lineWidth = 3;
-    ctx.setLineDash([16, 12]);
-    ctx.stroke();
-    ctx.restore();
-
-    // 8. 8 个基座圆盘
-    const padImg = assets.buildingsLv3[3]; // bld-lv3-4.png
-    const padImgReady = padImg && padImg.complete && !padImg._failed && padImg.naturalWidth > 0;
-    for (const slot of pads) {
+      if (!isInViewport(slot.pad.x, slot.pad.y, 120)) continue;
       const isNear = activePad === slot;
       ctx.save();
       if (padImgReady && !slot.building) {
@@ -2019,6 +3450,26 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
           ctx.fillText(hintIcon, slot.pad.x, slot.pad.y);
         }
       }
+
+      // 靠近基座射程圈预览
+      if (isNear) {
+        const previewType = slot.building ? slot.building.type : slot.pad.hintType || 'turret';
+        const previewLv = slot.building ? slot.building.level : 1;
+        const lvCfg = BUILDINGS[previewType]?.levels?.[previewLv - 1];
+        const baseRange = lvCfg?.range || 0;
+        const range = baseRange > 0 ? baseRange * (1 + 0.18 * getPerkStack('tower_overclock')) : 0;
+        if (range > 0) {
+          ctx.beginPath();
+          ctx.arc(slot.pad.x, slot.pad.y, range, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.08)';
+          ctx.fill();
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = 'rgba(2, 132, 199, 0.55)';
+          ctx.setLineDash([12, 8]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
       ctx.restore();
     }
   }
@@ -2031,7 +3482,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     const color = isNight ? '#F97316' : '#38BDF8';
 
     ctx.save();
-    // 细虚线瞄准指引
     ctx.beginPath();
     ctx.moveTo(hero.x, hero.y);
     ctx.lineTo(tx, ty);
@@ -2041,7 +3491,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // 目标脚下动态旋转锁定圈
     const r = (lockedTarget.radius || 28) + 12 + Math.sin(worldTime * 8) * 3;
     ctx.translate(tx, ty + 8);
     ctx.rotate(worldTime * 2.8);
@@ -2055,9 +3504,44 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     ctx.restore();
   }
 
+  function drawThornRing(x, y, r) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(worldTime * 0.8);
+    ctx.strokeStyle = '#84CC16';
+    ctx.fillStyle = '#BEF264';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+    const spikes = 10;
+    for (let i = 0; i < spikes; i++) {
+      const a = (i / spikes) * Math.PI * 2;
+      ctx.save();
+      ctx.rotate(a);
+      ctx.beginPath();
+      ctx.moveTo(r - 2, -4);
+      ctx.lineTo(r + 9, 0);
+      ctx.lineTo(r - 2, 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#365314';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   function drawBaseEntity() {
+    if (!isInViewport(base.x, base.y, 160)) return;
     drawShadow(base.x, base.y + 38, 66, 22);
-    const img = assets.buildings[0]; // bld-1.png
+    if (getPerkStack('thorn_wall') > 0) {
+      drawThornRing(base.x, base.y + 8, base.radius + 8);
+    }
+
+    const img = assets.buildings[0];
+    const breath = 1 + Math.sin(worldTime * 2.6) * 0.015;
     drawSpriteOrFallback(
       img,
       base.x,
@@ -2065,7 +3549,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       148,
       false,
       (flash) => {
-        // Switch 潮玩小鱼城堡兜底
         ctx.fillStyle = flash ? '#FFFFFF' : '#F8FAFC';
         ctx.strokeStyle = '#1E293B';
         ctx.lineWidth = 4;
@@ -2073,7 +3556,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         ctx.fill();
         ctx.stroke();
 
-        // 天蓝屋顶
         ctx.fillStyle = '#0284C7';
         ctx.beginPath();
         ctx.moveTo(-60, -28);
@@ -2083,7 +3565,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         ctx.fill();
         ctx.stroke();
 
-        // 小鱼徽章
         ctx.fillStyle = '#FFC312';
         ctx.beginPath();
         ctx.arc(0, 4, 18, 0, Math.PI * 2);
@@ -2091,9 +3572,11 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         ctx.stroke();
       },
       base.flashTimer > 0,
+      base.squashX * breath,
+      base.squashY / breath,
+      base.tilt,
     );
 
-    // 基地头顶血条
     const bw = 110;
     const ratio = clamp(base.hp / base.maxHp, 0, 1);
     ctx.save();
@@ -2109,12 +3592,43 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
   function drawBuildingEntity(slot) {
     const b = slot.building;
     const { x, y } = slot.pad;
+    if (!isInViewport(x, y, 130)) return;
     const cfg = BUILDINGS[b.type];
     drawShadow(x, y + 22, 34, 12);
 
-    const bIdx = b.type === 'wall' ? 1 : b.type === 'turret' ? 2 : 3; // bld-2/3/4
-    const lv3Idx = b.type === 'wall' ? 0 : b.type === 'turret' ? 1 : 2; // bld-lv3-1/2/3
-    const img = b.level >= 3 ? assets.buildingsLv3[lv3Idx] : assets.buildings[bIdx];
+    // 寒冰减速塔地面旋转冰霜虚线环
+    if (b.type === 'frost') {
+      ctx.save();
+      ctx.translate(x, y + 4);
+      ctx.rotate(b.spinAngle || 0);
+      ctx.strokeStyle = b.level >= 3 && b.branchId === 'storm' ? 'rgba(96, 165, 250, 0.55)' : 'rgba(56, 189, 248, 0.55)';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([10, 8]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 56 + b.level * 6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 城墙荆棘光环
+    if (b.type === 'wall' && getPerkStack('thorn_wall') > 0) {
+      drawThornRing(x, y + 4, 42);
+    }
+
+    // 超载金光圈
+    if (state.towerOverdriveTimer > 0 && (b.type === 'turret' || b.type === 'frost' || b.type === 'windmill')) {
+      ctx.save();
+      ctx.strokeStyle = '#FACC15';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(x, y + 4, 42 + Math.sin(worldTime * 10) * 3, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const bIdx = b.type === 'wall' ? 1 : b.type === 'turret' ? 2 : b.type === 'frost' ? 3 : 0;
+    const lv3Idx = b.type === 'wall' ? 0 : b.type === 'turret' ? 1 : b.type === 'frost' ? 2 : 0;
+    const img = b.type === 'windmill' ? null : b.level >= 3 ? assets.buildingsLv3[lv3Idx] : assets.buildings[bIdx];
 
     drawSpriteOrFallback(
       img,
@@ -2136,48 +3650,159 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
           drawRoundedRectPath(ctx, -24, -18, 48, 42, 12);
           ctx.fill();
           ctx.stroke();
-          ctx.fillStyle = '#FFC312';
+        } else if (b.type === 'windmill') {
+          // 阳光风车草绿屋顶小屋塔体
+          ctx.fillStyle = flash ? '#FFFFFF' : '#FEF3C7';
+          drawRoundedRectPath(ctx, -24, -12, 48, 38, 10);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#84CC16';
           ctx.beginPath();
-          ctx.arc(0, -18, 16, 0, Math.PI * 2);
+          ctx.moveTo(-30, -10);
+          ctx.lineTo(0, -34);
+          ctx.lineTo(30, -10);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#D97706';
+          drawRoundedRectPath(ctx, -9, 6, 18, 20, 4);
           ctx.fill();
           ctx.stroke();
         } else {
           drawRoundedRectPath(ctx, -24, -16, 48, 40, 12);
           ctx.fill();
           ctx.stroke();
-          ctx.fillStyle = '#BAE6FD';
-          ctx.beginPath();
-          ctx.moveTo(0, -40);
-          ctx.lineTo(18, -14);
-          ctx.lineTo(-18, -14);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
         }
       },
       b.flashTimer > 0,
+      b.squashX,
+      b.squashY,
+      b.tilt,
     );
 
-    // 等级标记与血条
+    // 防御塔活体上层动画
+    if (b.type === 'turret') {
+      ctx.save();
+      ctx.translate(x, y - 22);
+      ctx.rotate(b.aimAngle || 0);
+      const recoilOff = -(b.recoil || 0) * 7;
+      ctx.translate(recoilOff, 0);
+
+      // 炮台转盘
+      ctx.fillStyle = b.level >= 3 ? '#FACC15' : '#38BDF8';
+      ctx.strokeStyle = '#1E293B';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      if (b.level >= 3 && b.branchId === 'spread') {
+        // 3 根并行金蓝炮管
+        [-9, 0, 9].forEach((py, idx) => {
+          ctx.fillStyle = idx === 1 ? '#FACC15' : '#0284C7';
+          drawRoundedRectPath(ctx, 4, py - 3.5, 22, 7, 3);
+          ctx.fill();
+          ctx.stroke();
+        });
+      } else if (b.level >= 3 && b.branchId === 'sniper') {
+        // 长棱镜聚能炮管
+        ctx.fillStyle = '#38BDF8';
+        drawRoundedRectPath(ctx, 4, -5, 32, 10, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#FACC15';
+        ctx.beginPath();
+        ctx.arc(34, 0, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        // 双管水枪炮台
+        [-5, 5].forEach((py) => {
+          ctx.fillStyle = '#F97316';
+          drawRoundedRectPath(ctx, 4, py - 3, 19, 6, 2.5);
+          ctx.fill();
+          ctx.stroke();
+        });
+      }
+
+      // 枪口火花
+      if ((b.muzzleFlashTimer || 0) > 0) {
+        ctx.fillStyle = '#FEF08A';
+        ctx.beginPath();
+        ctx.arc(28, 0, 8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    } else if (b.type === 'frost') {
+      // 上下律动旋转的菱形冰晶
+      const bob = Math.sin(worldTime * 4 + x) * 5;
+      ctx.save();
+      ctx.translate(x, y - 34 + bob);
+      ctx.rotate(Math.sin(worldTime * 2.5 + x) * 0.22);
+      ctx.fillStyle = b.level >= 3 && b.branchId === 'storm' ? '#93C5FD' : '#BAE6FD';
+      ctx.strokeStyle = '#1E293B';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(0, -16);
+      ctx.lineTo(12, 0);
+      ctx.lineTo(0, 16);
+      ctx.lineTo(-12, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(-3, -4, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else if (b.type === 'windmill') {
+      // 平滑旋转的四叶木质大风车扇叶
+      ctx.save();
+      ctx.translate(x, y - 22);
+      ctx.rotate(b.spinAngle || 0);
+      for (let i = 0; i < 4; i++) {
+        ctx.save();
+        ctx.rotate((i * Math.PI) / 2);
+        ctx.fillStyle = '#FEF3C7';
+        ctx.strokeStyle = '#1E293B';
+        ctx.lineWidth = 2.5;
+        drawRoundedRectPath(ctx, -5, -36, 10, 30, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#F59E0B';
+        ctx.fillRect(-2, -32, 4, 22);
+        ctx.restore();
+      }
+      ctx.fillStyle = '#F97316';
+      ctx.strokeStyle = '#1E293B';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 血条与 Lv3 附魔小绶带
     ctx.save();
     if (b.hp < b.maxHp) {
       const bw = 54;
       const ratio = clamp(b.hp / b.maxHp, 0, 1);
-      drawRoundedRectPath(ctx, x - bw / 2, y - 56, bw, 8, 4);
+      drawRoundedRectPath(ctx, x - bw / 2, y - 58, bw, 8, 4);
       ctx.fillStyle = '#1E293B';
       ctx.fill();
-      drawRoundedRectPath(ctx, x - bw / 2 + 1.5, y - 54.5, (bw - 3) * ratio, 5, 2.5);
+      drawRoundedRectPath(ctx, x - bw / 2 + 1.5, y - 56.5, (bw - 3) * ratio, 5, 2.5);
       ctx.fillStyle = '#38BDF8';
       ctx.fill();
     }
 
-    // Lv3 满级单词附魔小绶带
-    if (b.level >= 3 && b.enchantWord) {
-      const floatY = y - 66 + Math.sin(worldTime * 3.5 + x) * 3;
-      const label = `✨ ${b.enchantWord}`;
-      ctx.font = '800 13px sans-serif';
+    if (b.level >= 3 && (b.branchName || b.enchantWord)) {
+      const floatY = y - 68 + Math.sin(worldTime * 3.5 + x) * 3;
+      const label = b.branchName ? `✨ ${b.branchName}` : `✨ ${b.enchantWord}`;
+      ctx.font = '800 12px sans-serif';
       const tw = ctx.measureText(label).width + 16;
-      drawRoundedRectPath(ctx, x - tw / 2, floatY - 12, tw, 22, 11);
+      drawRoundedRectPath(ctx, x - tw / 2, floatY - 11, tw, 20, 10);
       ctx.fillStyle = '#FEF08A';
       ctx.fill();
       ctx.lineWidth = 2;
@@ -2193,7 +3818,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
 
   function drawHeroEntity() {
     if (hero.isDead) {
-      // 复活倒计时光环
       ctx.save();
       ctx.beginPath();
       ctx.arc(hero.x, hero.y, 34, 0, Math.PI * 2);
@@ -2210,7 +3834,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       return;
     }
 
-    // 残影拖尾
     for (const ghost of hero.afterimages) {
       ctx.save();
       ctx.globalAlpha = (ghost.life / ghost.maxLife) * 0.45;
@@ -2224,15 +3847,20 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     drawShadow(hero.x, hero.y + 18, 22, 9);
 
     const frameIdx = Math.floor(hero.animTime) % 4;
-    let img = assets.heroAction[0]; // 静止待机 action-1
+    let img = assets.heroAction[0];
     if (hero.rollTimer > 0) {
-      img = assets.heroAction[3]; // 前滚翻冲刺 action-4
+      img = assets.heroAction[3];
     } else if (hero.actionTimer > 0) {
-      img = hero.actionTimer > 0.22 ? assets.heroAction[1] : assets.heroAction[2]; // 蓄力挥砍/发射彩墨
+      img = hero.actionTimer > 0.22 ? assets.heroAction[1] : assets.heroAction[2];
     } else if (hero.moving) {
-      img = assets.heroRun[frameIdx]; // 奔跑 4 帧循环
+      img = assets.heroRun[frameIdx];
     }
     const flipX = hero.facing < 0;
+
+    // 迈步呼吸弹性律动
+    const strideSx = hero.moving ? 1 + Math.sin(hero.animTime * 2) * 0.05 : 1 + Math.sin(worldTime * 3.5) * 0.025;
+    const strideSy = 1 / strideSx;
+    const strideTilt = hero.moving ? Math.sin(hero.animTime * 2) * 0.06 : 0;
 
     ctx.save();
     if (hero.invulnTimer > 0 && Math.floor(worldTime * 20) % 2 === 0) {
@@ -2245,15 +3873,13 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       74,
       flipX,
       (flash) => {
-        // 小鱼主角 Q 版潮玩兜底
         ctx.fillStyle = flash ? '#FFFFFF' : '#38BDF8';
         ctx.strokeStyle = '#1E293B';
         ctx.lineWidth = 3;
-        // 身体
         drawRoundedRectPath(ctx, -18, -14, 36, 36, 14);
         ctx.fill();
         ctx.stroke();
-        // 头部与护目镜
+
         ctx.fillStyle = '#FEF3C7';
         ctx.beginPath();
         ctx.arc(0, -22, 16, 0, Math.PI * 2);
@@ -2263,31 +3889,69 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         drawRoundedRectPath(ctx, -12, -30, 26, 11, 5);
         ctx.fill();
         ctx.stroke();
-        // 水枪
-        ctx.fillStyle = '#FFC312';
+
+        const weaponCfg = getWeaponConfig();
+        ctx.fillStyle = weaponCfg.color || '#FFC312';
         drawRoundedRectPath(ctx, 10, -6, 22, 11, 4);
         ctx.fill();
         ctx.stroke();
       },
       hero.flashTimer > 0,
+      hero.squashX * strideSx,
+      hero.squashY * strideSy,
+      hero.tilt + strideTilt,
     );
     ctx.restore();
+
+    // 小鱼无人机绘制
+    for (const drone of fishDrones) {
+      ctx.save();
+      ctx.translate(drone.x, drone.y);
+      ctx.scale(drone.squashX, drone.squashY);
+      ctx.fillStyle = '#F97316';
+      ctx.strokeStyle = '#1E293B';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 12, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // 小尾巴
+      ctx.beginPath();
+      ctx.moveTo(-10, 0);
+      ctx.lineTo(-17, -6);
+      ctx.lineTo(-17, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // 小眼睛
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(5, -2, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#1E293B';
+      ctx.beginPath();
+      ctx.arc(6, -2, 1.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   function drawDayTargetEntity(t) {
+    if (!isInViewport(t.x, t.y, 130)) return;
     drawShadow(t.x, t.y + 20, 28, 10);
     const wobble = t.wobbleTimer > 0 ? Math.sin(worldTime * 45) * 4 : 0;
 
     let img = null;
     if (t.kind === 'tree') {
-      img = t.wobbleTimer > 0 ? assets.props[1] : assets.props[0]; // props-1 常态橡树 / props-2 受击落叶
+      img = t.wobbleTimer > 0 ? assets.props[1] : assets.props[0];
     } else if (t.kind === 'crystal') {
-      img = t.wobbleTimer > 0 ? assets.props[3] : assets.props[2]; // props-3 常态水晶 / props-4 爆星受击
+      img = t.wobbleTimer > 0 ? assets.props[3] : assets.props[2];
     } else {
-      const fIdx = t.stunTimer > 0 ? 1 : Math.floor(worldTime * 4) % 2 === 0 ? 0 : 2; // slime-2 眩晕受击
+      const fIdx = t.stunTimer > 0 ? 1 : Math.floor(worldTime * 4) % 2 === 0 ? 0 : 2;
       img = assets.slime[fIdx];
     }
 
+    const breathSx = t.kind === 'word_slime' ? 1 + Math.sin(worldTime * 5 + t.id) * 0.06 : 1;
     drawSpriteOrFallback(
       img,
       t.x + wobble,
@@ -2332,6 +3996,9 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         }
       },
       t.flashTimer > 0,
+      t.squashX * breathSx,
+      t.squashY / breathSx,
+      t.tilt,
     );
 
     if (t.stunTimer > 0) {
@@ -2344,26 +4011,60 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     }
   }
 
+  function drawWordCrateEntity(c) {
+    if (!isInViewport(c.x, c.y, 120)) return;
+    const bob = Math.sin(c.bobPhase) * 4;
+    drawShadow(c.x, c.y + 18, 26, 9);
+    ctx.save();
+    ctx.translate(c.x, c.y + bob);
+    ctx.scale(c.squashX, c.squashY);
+
+    // 发光底环
+    ctx.fillStyle = 'rgba(250, 204, 21, 0.25)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 34 + Math.sin(worldTime * 6) * 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 宝箱盒体
+    ctx.fillStyle = c.flashTimer > 0 ? '#FFFFFF' : '#F59E0B';
+    ctx.strokeStyle = '#1E293B';
+    ctx.lineWidth = 3;
+    drawRoundedRectPath(ctx, -22, -14, 44, 30, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    // 金色盒盖与锁扣
+    ctx.fillStyle = '#FACC15';
+    drawRoundedRectPath(ctx, -24, -20, 48, 13, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#38BDF8';
+    drawRoundedRectPath(ctx, -6, -11, 12, 12, 3);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
   function drawEnemyEntity(e) {
+    if (!isInViewport(e.x, e.y, 140)) return;
     drawShadow(e.x, e.y + e.radius * 0.55, e.radius * 0.95, e.radius * 0.35);
 
-    // 受击帧强制切至 frame-2（索引 1：螺旋圈眼+星星）
     let frameIdx = 0;
     if (e.type === 'boss') {
-      if (e.hitTimer > 0) frameIdx = 1; // boss-2 眩晕受击
-      else if (e.slamCharge > 0 || e.attackCooldown > e.attackRate - 0.28) frameIdx = 2; // boss-3 举锤蓄力砸地
-      else frameIdx = 0; // boss-1 巡游（保留 boss-4 为投降彩墨态）
+      if (e.hitTimer > 0) frameIdx = 1;
+      else if (e.slamCharge > 0 || e.attackCooldown > e.attackRate - 0.28) frameIdx = 2;
+      else frameIdx = 0;
     } else {
-      if (e.hitTimer > 0) frameIdx = 1; // slime-2 / imp-2 眩晕受击
-      else if (e.attackCooldown > e.attackRate - 0.25) frameIdx = 3; // *-4 喷墨/吐弹攻击
-      else frameIdx = Math.floor(e.animTime) % 2 === 0 ? 0 : 2; // *-1 与 *-3 移动交替
+      if (e.hitTimer > 0) frameIdx = 1;
+      else if (e.attackCooldown > e.attackRate - 0.25) frameIdx = 3;
+      else frameIdx = Math.floor(e.animTime) % 2 === 0 ? 0 : 2;
     }
 
     const list = e.type === 'boss' ? assets.boss : e.type === 'imp' ? assets.imp : assets.slime;
     const img = list[frameIdx];
-    // 敌怪原图统一朝左；面向左时 flipX=false，向右时翻转
     const flipX = !e.facingLeft;
     const drawSize = e.type === 'boss' ? 128 : e.type === 'imp' ? 66 : 64;
+    const hopSx = (e.freezeTimer || 0) > 0 ? 1 : 1 + Math.sin(e.animTime * 2.2) * 0.055;
 
     ctx.save();
     if (e.type === 'boss' && e.slamCharge > 0) {
@@ -2394,7 +4095,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         ctx.lineWidth = 3;
         ctx.fillStyle = flash
           ? '#FFFFFF'
-          : e.slowTimer > 0
+          : e.slowTimer > 0 || (e.freezeTimer || 0) > 0
             ? '#38BDF8'
             : e.type === 'boss'
               ? '#7C3AED'
@@ -2406,7 +4107,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         ctx.fill();
         ctx.stroke();
 
-        // 朝左眼睛（受击时圈眼）
         ctx.fillStyle = '#FFFFFF';
         ctx.beginPath();
         ctx.arc(-e.radius * 0.35, -e.radius * 0.2, e.radius * 0.22, 0, Math.PI * 2);
@@ -2420,13 +4120,15 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         }
       },
       e.flashTimer > 0,
+      e.squashX * hopSx,
+      e.squashY / hopSx,
+      e.tilt,
     );
 
-    // 冰霜减速叠加层与受击小星星
-    if (e.slowTimer > 0) {
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+    if (e.slowTimer > 0 || (e.freezeTimer || 0) > 0) {
+      ctx.fillStyle = (e.freezeTimer || 0) > 0 ? 'rgba(186, 230, 253, 0.62)' : 'rgba(56, 189, 248, 0.35)';
       ctx.beginPath();
-      ctx.arc(e.x, e.y - 6, e.radius * 0.9, 0, Math.PI * 2);
+      ctx.arc(e.x, e.y - 6, e.radius * 0.92, 0, Math.PI * 2);
       ctx.fill();
     }
     if (e.hitTimer > 0) {
@@ -2437,7 +4139,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       ctx.fillText('⭐', e.x + 12, e.y - e.radius - 10);
     }
 
-    // 血条
     if (e.hp < e.maxHp || e.type === 'boss') {
       const bw = e.type === 'boss' ? 96 : 44;
       const ratio = clamp(e.hp / e.maxHp, 0, 1);
@@ -2453,6 +4154,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
   }
 
   function drawLootEntity(d) {
+    if (!isInViewport(d.x, d.y, 80)) return;
     const bobY = d.y + Math.sin(d.bobPhase) * 4;
     drawShadow(d.x, d.y + 10, 11, 5);
     ctx.save();
@@ -2478,8 +4180,10 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
   }
 
   function drawWordBubbles() {
-    if (state.phase !== 'day') return;
-    for (const t of dayTargets) {
+    const list = state.phase === 'night' ? wordCrates : state.phase === 'day' || state.phase === 'blitz' ? dayTargets : [];
+    if (list.length === 0) return;
+    for (const t of list) {
+      if (!isInViewport(t.x, t.y, 160)) continue;
       const text = t.word?.en || '';
       if (!text) continue;
       ctx.save();
@@ -2488,13 +4192,12 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       const bx = t.x - tw / 2;
       const by = t.y - 78;
 
-      // Switch 立体白卡 + 4px 深墨底阴影
       drawRoundedRectPath(ctx, bx, by + 4, tw, 32, 12);
       ctx.fillStyle = t.stunTimer > 0 ? '#E11D48' : '#1E293B';
       ctx.fill();
 
       drawRoundedRectPath(ctx, bx, by, tw, 32, 12);
-      ctx.fillStyle = t.stunTimer > 0 ? '#FFE4E6' : '#FFFFFF';
+      ctx.fillStyle = t.stunTimer > 0 ? '#FFE4E6' : state.phase === 'night' ? '#FEF9C3' : '#FFFFFF';
       ctx.fill();
       ctx.lineWidth = 2.5;
       ctx.strokeStyle = t.stunTimer > 0 ? '#E11D48' : '#1E293B';
@@ -2526,32 +4229,39 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     ctx.fillStyle = `rgba(18, 28, 66, ${nightAlpha.toFixed(3)})`;
     ctx.fillRect(0, 0, viewW, viewH);
 
-    // 暖金径向光晕（基地、主角、已建造防御塔）
+    // 预烘焙 128×128 暖金光晕零 Gradient 分配极速叠绘
     ctx.globalCompositeOperation = 'lighter';
-    const drawWarmGlow = (wx, wy, radiusWorld, alpha = 0.22) => {
+    const drawWarmGlow = (wx, wy, radiusWorld, alpha = 0.25) => {
       const sx = (wx - camX) * camZoom + viewW * 0.5;
       const sy = (wy - camY) * camZoom + viewH * 0.5;
       const sr = radiusWorld * camZoom;
       if (sx + sr < 0 || sx - sr > viewW || sy + sr < 0 || sy - sr > viewH) return;
-      const g = ctx.createRadialGradient(sx, sy, sr * 0.1, sx, sy, sr);
-      g.addColorStop(0, `rgba(255, 224, 130, ${alpha})`);
-      g.addColorStop(1, 'rgba(255, 224, 130, 0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
-      ctx.fill();
+      if (warmGlowCanvas) {
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(warmGlowCanvas, sx - sr, sy - sr, sr * 2, sr * 2);
+      } else {
+        ctx.globalAlpha = alpha * 0.35;
+        ctx.fillStyle = '#FFE082';
+        ctx.beginPath();
+        ctx.arc(sx, sy, sr * 0.65, 0, Math.PI * 2);
+        ctx.fill();
+      }
     };
 
-    drawWarmGlow(base.x, base.y, 280, 0.34);
-    if (!hero.isDead) drawWarmGlow(hero.x, hero.y, 220, 0.28);
+    drawWarmGlow(base.x, base.y, 280, 0.36);
+    if (!hero.isDead) drawWarmGlow(hero.x, hero.y, 220, 0.3);
     for (const slot of pads) {
-      if (slot.building) drawWarmGlow(slot.pad.x, slot.pad.y, 165, 0.22);
+      if (slot.building) drawWarmGlow(slot.pad.x, slot.pad.y, 165, 0.24);
+    }
+    for (const c of wordCrates) {
+      drawWarmGlow(c.x, c.y, 140, 0.28);
     }
     ctx.restore();
   }
 
   function drawScreenEdgeArrows() {
-    if (state.phase !== 'day' || dayTargets.length === 0) return;
+    const targets = state.phase === 'night' ? wordCrates : state.phase === 'day' || state.phase === 'blitz' ? dayTargets : [];
+    if (targets.length === 0) return;
     const padMargin = 38;
     const halfW = viewW * 0.5 - padMargin;
     const halfH = viewH * 0.5 - padMargin;
@@ -2560,7 +4270,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    for (const t of dayTargets) {
+    for (const t of targets) {
       const sx = (t.x - camX) * camZoom + viewW * 0.5;
       const sy = (t.y - camY) * camZoom + viewH * 0.5;
       if (sx >= 32 && sx <= viewW - 32 && sy >= 56 && sy <= viewH - 32) continue;
@@ -2577,7 +4287,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       ctx.save();
       ctx.translate(ax, ay);
 
-      // 方向箭头
       ctx.save();
       ctx.rotate(ang);
       ctx.fillStyle = '#FFC312';
@@ -2592,7 +4301,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       ctx.stroke();
       ctx.restore();
 
-      // 圆形徽章显示首字母与距离
       ctx.fillStyle = '#FFFFFF';
       ctx.strokeStyle = '#1E293B';
       ctx.lineWidth = 2.5;
@@ -2624,7 +4332,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // 明亮 Switch 半透明摇杆底座
     ctx.beginPath();
     ctx.arc(j.ox, j.oy, j.radius, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(248, 250, 252, 0.34)';
@@ -2633,7 +4340,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
     ctx.stroke();
 
-    // 摇杆圆头
     ctx.beginPath();
     ctx.arc(j.kx, j.ky, 22, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(56, 189, 248, 0.9)';
@@ -2648,10 +4354,17 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
   function render() {
     if (viewW <= 0 || viewH <= 0) return;
 
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, viewW, viewH);
+    const halfW = viewW / (2 * camZoom);
+    const halfH = viewH / (2 * camZoom);
+    vpLeft = camX - halfW;
+    vpRight = camX + halfW;
+    vpTop = camY - halfH;
+    vpBottom = camY + halfH;
 
-    // 世界相机变换（严格 1:1 等比缩放）
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#0EA5E9';
+    ctx.fillRect(0, 0, viewW, viewH);
+
     const sx = shakeMag > 0.1 ? randRange(-shakeMag, shakeMag) : 0;
     const sy = shakeMag > 0.1 ? randRange(-shakeMag, shakeMag) : 0;
     ctx.save();
@@ -2662,17 +4375,21 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     drawIslandWorld();
     drawAimAndLockOn();
 
-    // Y-Sorting 地面实体集合
+    // Y-Sorting 地面实体集合（全部带视口裁剪）
     const drawList = [];
-    drawList.push({ sortY: base.y + 30, fn: drawBaseEntity });
-
-    for (const slot of pads) {
-      if (slot.building) {
-        drawList.push({ sortY: slot.pad.y + 20, fn: () => drawBuildingEntity(slot) });
+    if (currentMode !== 'blitz') {
+      if (isInViewport(base.x, base.y, 160)) {
+        drawList.push({ sortY: base.y + 30, fn: drawBaseEntity });
+      }
+      for (const slot of pads) {
+        if (slot.building && isInViewport(slot.pad.x, slot.pad.y, 130)) {
+          drawList.push({ sortY: slot.pad.y + 20, fn: () => drawBuildingEntity(slot) });
+        }
       }
     }
 
     for (const dp of decorProps) {
+      if (!isInViewport(dp.x, dp.y, 100)) continue;
       drawList.push({
         sortY: dp.y + 18,
         fn: () => {
@@ -2692,13 +4409,24 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     }
 
     for (const t of dayTargets) {
-      drawList.push({ sortY: t.y + 18, fn: () => drawDayTargetEntity(t) });
+      if (isInViewport(t.x, t.y, 130)) {
+        drawList.push({ sortY: t.y + 18, fn: () => drawDayTargetEntity(t) });
+      }
+    }
+    for (const c of wordCrates) {
+      if (isInViewport(c.x, c.y, 120)) {
+        drawList.push({ sortY: c.y + 16, fn: () => drawWordCrateEntity(c) });
+      }
     }
     for (const d of lootDrops) {
-      drawList.push({ sortY: d.y + 10, fn: () => drawLootEntity(d) });
+      if (isInViewport(d.x, d.y, 80)) {
+        drawList.push({ sortY: d.y + 10, fn: () => drawLootEntity(d) });
+      }
     }
     for (const e of enemies) {
-      drawList.push({ sortY: e.y + e.radius * 0.45, fn: () => drawEnemyEntity(e) });
+      if (isInViewport(e.x, e.y, 140)) {
+        drawList.push({ sortY: e.y + e.radius * 0.45, fn: () => drawEnemyEntity(e) });
+      }
     }
     drawList.push({ sortY: hero.y + 16, fn: drawHeroEntity });
 
@@ -2707,6 +4435,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
 
     // 剑气月牙斩
     for (const arc of slashArcs) {
+      if (!isInViewport(arc.x, arc.y, 120)) continue;
       const alpha = arc.life / arc.maxLife;
       ctx.save();
       ctx.translate(arc.x, arc.y);
@@ -2726,55 +4455,119 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       ctx.restore();
     }
 
-    // 冲击波
+    // 冲击波（零 per-frame gradient，纯三层虹彩弧）
     for (const sw of shockwaves) {
+      if (!isInViewport(sw.x, sw.y, sw.maxRadius + 30)) continue;
       const alpha = sw.life / sw.maxLife;
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.lineWidth = sw.color === 'rainbow' ? 14 : 7;
       if (sw.color === 'rainbow') {
-        const grad = ctx.createRadialGradient(sw.x, sw.y, sw.radius * 0.7, sw.x, sw.y, sw.radius);
-        grad.addColorStop(0, '#38BDF8');
-        grad.addColorStop(0.5, '#FFC312');
-        grad.addColorStop(1, '#EC4899');
-        ctx.strokeStyle = grad;
+        ctx.lineWidth = 10;
+        ctx.strokeStyle = '#38BDF8';
+        ctx.beginPath();
+        ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = '#FFC312';
+        ctx.beginPath();
+        ctx.arc(sw.x, sw.y, Math.max(4, sw.radius * 0.92), 0, Math.PI * 2);
+        ctx.stroke();
       } else {
+        ctx.lineWidth = 7;
         ctx.strokeStyle = sw.color;
+        ctx.beginPath();
+        ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
+        ctx.stroke();
       }
+      ctx.restore();
+    }
+
+    // 锯齿闪电链特效
+    for (const bolt of lightningArcs) {
+      const alpha = bolt.life / bolt.maxLife;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      const midX = (bolt.x1 + bolt.x2) * 0.5 + randRange(-18, 18);
+      const midY = (bolt.y1 + bolt.y2) * 0.5 + randRange(-18, 18);
+      ctx.strokeStyle = bolt.color || '#38BDF8';
+      ctx.lineWidth = 6;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
       ctx.beginPath();
-      ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
+      ctx.moveTo(bolt.x1, bolt.y1);
+      ctx.lineTo(midX, midY);
+      ctx.lineTo(bolt.x2, bolt.y2);
+      ctx.stroke();
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 2.5;
       ctx.stroke();
       ctx.restore();
     }
 
-    // 彩墨子弹与拖尾
+    // 穿透激光炮光束
+    for (const beam of laserBeams) {
+      const alpha = beam.life / beam.maxLife;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = beam.color || '#38BDF8';
+      ctx.lineWidth = 10;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(beam.x1, beam.y1);
+      ctx.lineTo(beam.x2, beam.y2);
+      ctx.stroke();
+      ctx.strokeStyle = '#FEF08A';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 彩墨子弹 / 回旋镖 / 冰霜法球
     for (const p of projectiles) {
+      if (!isInViewport(p.x, p.y, 90)) continue;
       ctx.save();
       for (let t = 0; t < p.trail.length; t++) {
         const pt = p.trail[t];
-        ctx.globalAlpha = ((t + 1) / (p.trail.length + 1)) * 0.45;
+        ctx.globalAlpha = ((t + 1) / (p.trail.length + 1)) * 0.42;
         ctx.fillStyle = p.color;
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, p.radius * ((t + 1) / p.trail.length) * 0.8, 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, p.radius * ((t + 1) / p.trail.length) * 0.72, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.globalAlpha = 1;
-      ctx.fillStyle = p.color;
-      ctx.strokeStyle = '#1E293B';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.arc(p.x - 2.5, p.y - 2.5, p.radius * 0.34, 0, Math.PI * 2);
-      ctx.fill();
+      if (p.kind === 'boomerang') {
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.spinAngle || 0);
+        ctx.fillStyle = p.color;
+        ctx.strokeStyle = '#1E293B';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(-14, -10);
+        ctx.quadraticCurveTo(6, -18, 16, 0);
+        ctx.quadraticCurveTo(4, -4, -12, 12);
+        ctx.quadraticCurveTo(-4, 0, -14, -10);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = p.color;
+        ctx.strokeStyle = '#1E293B';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(p.x - 2.5, p.y - 2.5, p.radius * 0.34, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
 
     // 彩墨粒子
     for (const pt of particles) {
+      if (!isInViewport(pt.x, pt.y, 60)) continue;
       ctx.save();
       ctx.globalAlpha = clamp(pt.life / pt.maxLife, 0, 1);
       ctx.fillStyle = pt.color;
@@ -2784,11 +4577,11 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       ctx.restore();
     }
 
-    // 白天单词气泡卡片
     drawWordBubbles();
 
     // 飘字
     for (const pp of popups) {
+      if (!isInViewport(pp.x, pp.y, 120)) continue;
       ctx.save();
       ctx.globalAlpha = clamp(pp.life / pp.maxLife, 0, 1);
       ctx.font = `900 ${Math.round(18 * pp.scale)}px "Nunito", "PingFang SC", sans-serif`;
@@ -2804,11 +4597,8 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
 
     ctx.restore(); // 结束世界空间
 
-    // 夜间滤镜与暖金光晕
     drawNightLightingOverlay();
-    // 屏幕边缘指向箭头
     drawScreenEdgeArrows();
-    // 左半屏虚拟摇杆
     drawVirtualJoystick();
   }
 
@@ -2816,13 +4606,19 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
   function loop(timestamp) {
     if (destroyed) return;
     if (!lastTimestamp) lastTimestamp = timestamp;
-    const dt = Math.min(0.05, Math.max(0.001, (timestamp - lastTimestamp) / 1000));
+    const rawDeltaMs = timestamp - lastTimestamp;
+    const dt = Math.min(0.05, Math.max(0.001, rawDeltaMs / 1000));
     lastTimestamp = timestamp;
 
+    const frameStart = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
     if (running && !paused) {
       update(dt);
     }
     render();
+    const frameEnd = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    const workMs = Math.max(0.1, frameEnd - frameStart);
+    avgFrameMs = avgFrameMs * 0.88 + workMs * 0.12;
+
     rafId = requestAnimationFrame(loop);
   }
 
@@ -2831,6 +4627,19 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     return {
       running,
       paused,
+      mode: currentMode,
+      weaponId: currentWeaponId,
+      terrainBaked: Boolean(terrainCanvas && terrainReady),
+      avgFrameMs: Number(avgFrameMs.toFixed(2)),
+      activePerks: { ...state.activePerks },
+      pendingPerkChoices: state.pendingPerkChoices ? state.pendingPerkChoices.map((c) => ({ ...c })) : null,
+      wave: state.wave,
+      blitzScore: state.blitzScore,
+      cratesCount: wordCrates.length,
+      projectileCount: projectiles.length,
+      boomerangCount: projectiles.filter((p) => p.kind === 'boomerang').length,
+      kills: state.kills,
+      towerOverdriveTimer: Number(state.towerOverdriveTimer.toFixed(2)),
       day: state.day,
       phase: state.phase,
       phaseTimer: Number(state.phaseTimer.toFixed(2)),
@@ -2910,8 +4719,17 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     callbacks.onStateChange({
       running,
       paused,
+      mode: currentMode,
+      weaponId: currentWeaponId,
+      wave: state.wave,
+      blitzScore: state.blitzScore,
+      kills: state.kills,
+      cratesCount: wordCrates.length,
+      towerOverdriveTimer: Number(state.towerOverdriveTimer.toFixed(1)),
+      activePerks: { ...state.activePerks },
+      pendingPerkChoices: state.pendingPerkChoices ? [...state.pendingPerkChoices] : null,
       day: state.day,
-      totalDays: WORLD_CONFIG.totalDays,
+      totalDays: currentMode === 'classic' ? WORLD_CONFIG.totalDays : 0,
       phase: state.phase,
       phaseTimer: Math.max(0, Math.ceil(state.phaseTimer)),
       wood: state.wood,
@@ -2937,10 +4755,14 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
   function start(opts = {}) {
     currentOpts = { ...opts };
     currentDiff = DIFFICULTIES[opts.difficulty] || DIFFICULTIES.standard;
+    currentMode = opts.mode === 'endless' || opts.mode === 'blitz' ? opts.mode : 'classic';
+    currentWeaponId = WEAPON_MAP.has(opts.weaponId) ? opts.weaponId : 'blaster';
 
     state.day = 1;
-    state.phase = 'day';
-    state.phaseTimer = currentDiff.daySec;
+    state.wave = 1;
+    state.phase = currentMode === 'blitz' ? 'blitz' : 'day';
+    state.phaseTimer =
+      currentMode === 'blitz' ? 120 : currentMode === 'endless' ? 18 : currentDiff.daySec;
     state.wood = currentDiff.startWood;
     state.crystal = currentDiff.startCrystal;
     state.combo = 0;
@@ -2948,16 +4770,26 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     state.ultCharge = 0;
     state.wordsLearnedCount = 0;
     state.buildingsBuilt = 0;
+    state.kills = 0;
+    state.blitzScore = 0;
     state.recentMasteredWord = '';
     state.recentWordIds = [];
     state.lastPadSignature = '';
+    state.activePerks = {};
+    state.pendingPerkChoices = null;
+    state.perkAnswerCounter = 0;
+    state.vampKillCounter = 0;
+    state.towerOverdriveTimer = 0;
 
     base.hp = WORLD_CONFIG.baseMaxHp;
     base.maxHp = WORLD_CONFIG.baseMaxHp;
     base.flashTimer = 0;
+    base.squashX = 1;
+    base.squashY = 1;
+    base.tilt = 0;
 
     hero.x = WORLD_CONFIG.baseX;
-    hero.y = WORLD_CONFIG.baseY + 115;
+    hero.y = currentMode === 'blitz' ? WORLD_CONFIG.baseY : WORLD_CONFIG.baseY + 115;
     hero.hp = WORLD_CONFIG.heroMaxHp;
     hero.maxHp = WORLD_CONFIG.heroMaxHp;
     hero.facing = 1;
@@ -2968,19 +4800,35 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     hero.rollCooldown = 0;
     hero.invulnTimer = 0.5;
     hero.afterimages = [];
+    hero.squashX = 1;
+    hero.squashY = 1;
+    hero.tilt = 0;
+    hero.dustTimer = 0;
 
     pads = BUILD_PADS.map((pad) => ({ pad, building: null }));
     activePad = null;
     enemies = [];
+    wordCrates = [];
+    fishDrones = [];
     lootDrops = [];
     projectiles = [];
     slashArcs = [];
     shockwaves = [];
+    lightningArcs = [];
+    laserBeams = [];
     particles = [];
     popups = [];
     nightAlpha = 0;
 
+    waveCtrl.spawnTimer = 1.0;
+    waveCtrl.spawnInterval = 2.0;
+    waveCtrl.spawnedCount = 0;
+    waveCtrl.bossSpawned = false;
+    waveCtrl.bossDefeated = false;
+    waveCtrl.crateTimer = 4.5;
+
     resize();
+    if (!terrainReady) bakeIslandTerrain();
     camX = hero.x;
     camY = hero.y;
     spawnDayTargetsForBounty();
@@ -2989,13 +4837,33 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     running = true;
     paused = false;
     lastTimestamp = 0;
-    if (!rafId) rafId = requestAnimationFrame(loop);
+    try {
+      audio?.setBgmPhase?.('day');
+    } catch {
+      // ignore
+    }
+    if (!rafId && typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(loop);
+    }
+
+    const bannerTitle =
+      currentMode === 'blitz'
+        ? '⚡ 极速单词突袭 · 120s!'
+        : currentMode === 'endless'
+          ? '♾️ 无尽割草 · 第 1 波整备!'
+          : '第 1 天 · 阳光海岛启程！';
+    const bannerSub =
+      currentMode === 'blitz'
+        ? '走位砍对 4 个悬赏词怪叠连击高分 + 三选一强化！'
+        : '砍对悬赏单词树/矿石收集资源，建造风车与炮塔守夜！';
 
     callbacks.onPhaseBanner?.({
       day: 1,
-      phase: 'day',
-      title: '第 1 天 · 阳光海岛启程！',
-      subtitle: '砍对悬赏单词树/矿石收集资源，准备守夜！',
+      wave: 1,
+      mode: currentMode,
+      phase: state.phase,
+      title: bannerTitle,
+      subtitle: bannerSub,
     });
     emitStateChange(true);
   }
@@ -3003,10 +4871,10 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
   function stop() {
     running = false;
     paused = false;
-    if (rafId) {
+    if (rafId && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(rafId);
-      rafId = 0;
     }
+    rafId = 0;
     emitStateChange(true);
   }
 
@@ -3032,27 +4900,38 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
   }
 
   function debugForcePhase(day, phase) {
-    const d = clamp(Number(day) || 1, 1, WORLD_CONFIG.totalDays);
+    const maxD = currentMode === 'classic' ? WORLD_CONFIG.totalDays : 99;
+    const d = clamp(Number(day) || 1, 1, maxD);
     state.day = d;
+    state.wave = d;
     running = true;
     paused = false;
     if (phase === 'night') {
       enterNightPhase();
       nightAlpha = 0.45;
-      if (d === 3 && !waveCtrl.bossSpawned) {
+      const isBoss = (currentMode === 'classic' && d === 3) || (currentMode === 'endless' && d % 3 === 0);
+      if (isBoss && !waveCtrl.bossSpawned) {
         waveCtrl.bossSpawned = true;
         spawnEnemy('boss', base.x + 340, base.y - 25);
         spawnEnemy('slime', base.x + 290, base.y + 85);
         spawnEnemy('imp', base.x - 310, base.y - 70);
         spawnEnemy('slime', base.x - 280, base.y + 95);
-      } else if (d < 3) {
+      } else if (!isBoss) {
         spawnEnemy('slime', base.x + 320, base.y + 40);
         spawnEnemy('slime', base.x - 320, base.y - 40);
       }
+      if (wordCrates.length === 0) spawnNightWordCrates();
+    } else if (phase === 'blitz') {
+      currentMode = 'blitz';
+      state.phase = 'blitz';
+      state.phaseTimer = 120;
+      spawnDayTargetsForBounty();
     } else {
       enterDayPhase(d);
     }
-    if (!rafId) rafId = requestAnimationFrame(loop);
+    if (!rafId && typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(loop);
+    }
     return getDebugSnapshot();
   }
 
@@ -3074,12 +4953,30 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         damageDayTarget(target, 999);
         return true;
       }
+      const crate = wordCrates.find((c) => c.isCorrect);
+      if (crate) {
+        damageWordCrate(crate, 999);
+        return true;
+      }
       return false;
     }
     if (kind === 'wrong') {
       const target = dayTargets.find((t) => !t.isCorrect);
       if (target) {
         damageDayTarget(target, 999);
+        return true;
+      }
+      const crate = wordCrates.find((c) => !c.isCorrect);
+      if (crate) {
+        damageWordCrate(crate, 999);
+        return true;
+      }
+      return false;
+    }
+    if (kind === 'crate') {
+      const crate = wordCrates.find((c) => c.isCorrect) || wordCrates[0];
+      if (crate) {
+        damageWordCrate(crate, 999);
         return true;
       }
       return false;
@@ -3103,10 +5000,24 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     return false;
   }
 
+  function debugTriggerPerkChoice(reason = 'debug') {
+    return triggerPerkChoice(reason);
+  }
+
+  function debugStep(dt = 0.016) {
+    if (running && !paused) {
+      update(dt);
+    }
+    render();
+    return getDebugSnapshot();
+  }
+
   function destroy() {
     destroyed = true;
     stop();
-    window.removeEventListener('resize', resize);
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('resize', resize);
+    }
     resizeObserver?.disconnect();
     resizeObserver = null;
   }
@@ -3121,11 +5032,15 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     buildAtActivePad,
     upgradeActivePad,
     repairActivePad,
+    demolishActivePad,
+    selectPerk,
     triggerRollOrUlt,
     speakCurrentWord,
     getDebugSnapshot,
     debugForcePhase,
     debugTeleport,
     debugHitTarget,
+    debugTriggerPerkChoice,
+    debugStep,
   };
 }

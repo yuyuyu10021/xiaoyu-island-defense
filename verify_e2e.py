@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-《小鱼岛守卫战 · Word Knight》Playwright 5 场景全端自动化验收脚本
-- 支持 --url (默认 http://127.0.0.1:8915) 与 --file 开关
-- 校验 file:/// 直开、桌面 1280x800、iPad 1024x768、手机横屏 844x390、手机竖屏 390x844
+《小鱼岛守卫战 · Word Knight》v2.0 Playwright 6 维度全端自动化验收脚本
+- 支持 --url (默认 http://127.0.0.1:8915) 与 --file / --file-only 开关
+- 校验 file:/// 直开、桌面 1280x800、iPad 1024x768、手机横屏 844x390、手机竖屏 390x844、多模式与多武器
 - 捕获 console error / pageerror / HTTP >= 400 / requestfailed
 - 截图输出至 D:\\aijiaoyu\\xiaoyu-island-defense\\verify_shots\\
 """
@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from playwright.sync_api import Browser, BrowserContext, Page, sync_playwright
+from playwright.sync_api import Browser, Page, sync_playwright
 
 EDGE_PATH = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 PROJECT_DIR = Path(__file__).resolve().parent
@@ -165,6 +165,7 @@ def run_file_scenario(browser: Browser) -> dict[str, Any]:
 
     play_active = page.evaluate("() => document.getElementById('screen-play')?.classList.contains('active')")
     snap = page.evaluate("() => window.__xiaoyuDebug?.getSnapshot?.() || null")
+    terrain_baked = bool(snap.get("terrainBaked") is True) if isinstance(snap, dict) else False
 
     context.close()
     passed = (
@@ -173,6 +174,7 @@ def run_file_scenario(browser: Browser) -> dict[str, Any]:
         and overflow["ok"]
         and bool(play_active)
         and snap is not None
+        and terrain_baked
         and not has_any_errors(bucket)
     )
     return {
@@ -182,6 +184,7 @@ def run_file_scenario(browser: Browser) -> dict[str, Any]:
         "portraitLoaded": portrait_ok,
         "overflow": overflow,
         "playActive": play_active,
+        "terrainBaked": terrain_baked,
         "phase": snap.get("phase") if isinstance(snap, dict) else None,
         "errors": bucket,
     }
@@ -204,13 +207,23 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
     page.goto(url, wait_until="networkidle")
     page.wait_for_timeout(350)
     lobby_overflow = check_no_horizontal_overflow(page)
+    lobby_cards = page.evaluate(
+        """() => ({
+            modes: document.querySelectorAll('#mode-selector .mode-card').length,
+            weapons: document.querySelectorAll('#weapon-selector .weapon-card').length,
+        })"""
+    )
     page.screenshot(path=str(SHOTS_DIR / "01_lobby_desktop.png"))
 
-    # 点击开始守岛冒险，等待 550ms 断言开局静默不吵
+    # 点击开始守岛冒险，等待 550ms 断言开局静默不吵 + 地形烘焙 + 帧耗时
     page.click("#btn-start-game")
-    page.wait_for_timeout(550)
+    page.wait_for_timeout(600)
     silent_audio = page.evaluate("() => window.__xiaoyuDebug?.getAudioState?.() || {}")
     silent_ok = silent_audio.get("speakCount", -1) == 0
+    init_snap = page.evaluate("() => window.__xiaoyuDebug?.getSnapshot?.() || {}")
+    terrain_baked = bool(init_snap.get("terrainBaked") is True)
+    avg_frame_ms = float(init_snap.get("avgFrameMs", 0) or 0)
+    perf_ok = avg_frame_ms < 40.0
     page.screenshot(path=str(SHOTS_DIR / "02_day_battle_desktop.png"))
 
     # 点击「听发音」按钮，断言触发 .mp3 HTTP 200/206 且 speakCount >= 1
@@ -221,14 +234,14 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
         r["status"] in (200, 206) for r in mp3_responses
     )
 
-    # 连续命中正确目标以验证木/晶/连击即时增长，并攒够建造+升级资源
+    # 连续命中正确目标以验证木/晶/连击即时增长
     before_snap = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()")
     before_wood = before_snap.get("wood", 0)
     before_crystal = before_snap.get("crystal", 0)
 
     for _ in range(3):
         page.evaluate("() => window.__xiaoyuDebug.hitTarget('correct')")
-        page.wait_for_timeout(200)
+        page.wait_for_timeout(180)
 
     after_correct_snap = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()")
     collect_ok = (
@@ -239,38 +252,141 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
 
     # 故意命中错误目标 1 次，断言出现错词反馈提示且错词数 >= 1
     page.evaluate("() => window.__xiaoyuDebug.hitTarget('wrong')")
-    page.wait_for_timeout(260)
+    page.wait_for_timeout(240)
     wrong_banner_visible = page.evaluate(
         "() => !document.getElementById('wrong-feedback-banner')?.classList.contains('hidden')"
     )
     mem_stats = page.evaluate("() => window.__xiaoyuDebug.getMemoryStats()")
     wrong_ok = bool(wrong_banner_visible) and mem_stats.get("wrongCount", 0) >= 1
 
-    # 再补 3 次正确词确保木/晶充足，随后传送至 3 个基座建造并升级
-    for _ in range(3):
+    # 补足资源；期间若触发肉鸽三选一弹窗，先验收并点选关闭，避免遮挡后续建造测试
+    perk_tested = False
+    perk_modal_state = {"open": False, "cardCount": 0}
+    for _ in range(9):
         page.evaluate("() => window.__xiaoyuDebug.hitTarget('correct')")
-        page.wait_for_timeout(180)
+        page.wait_for_timeout(120)
+        is_perk_open = page.evaluate(
+            "() => !document.getElementById('modal-perk')?.classList.contains('hidden')"
+        )
+        if is_perk_open:
+            if not perk_tested:
+                perk_modal_state = page.evaluate(
+                    """() => {
+                        const modal = document.getElementById('modal-perk');
+                        const cards = document.querySelectorAll('#perk-cards-grid .perk-card');
+                        return {
+                            open: Boolean(modal && !modal.classList.contains('hidden')),
+                            cardCount: cards.length,
+                        };
+                    }"""
+                )
+                page.screenshot(path=str(SHOTS_DIR / "11_perk_modal.png"))
+                perk_tested = True
+            page.click("#perk-cards-grid .perk-card >> nth=0")
+            page.wait_for_timeout(180)
 
+    if not perk_tested:
+        page.evaluate("() => window.__xiaoyuDebug.triggerPerkChoice()")
+        page.wait_for_timeout(260)
+        perk_modal_state = page.evaluate(
+            """() => {
+                const modal = document.getElementById('modal-perk');
+                const cards = document.querySelectorAll('#perk-cards-grid .perk-card');
+                return {
+                    open: Boolean(modal && !modal.classList.contains('hidden')),
+                    cardCount: cards.length,
+                };
+            }"""
+        )
+        page.screenshot(path=str(SHOTS_DIR / "11_perk_modal.png"))
+        if perk_modal_state["cardCount"] >= 1:
+            page.click("#perk-cards-grid .perk-card >> nth=0")
+            page.wait_for_timeout(200)
+
+    after_perk_snap = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()")
+    perk_closed = page.evaluate(
+        "() => document.getElementById('modal-perk')?.classList.contains('hidden')"
+    )
+    active_perks = after_perk_snap.get("activePerks", {}) if isinstance(after_perk_snap, dict) else {}
+    perk_ok = (
+        perk_modal_state["open"]
+        and perk_modal_state["cardCount"] == 3
+        and bool(perk_closed)
+        and len(active_perks) >= 1
+    )
+
+    # 依次前往 4 个基座建 4 类建筑（含 4 建阳光风车）
     page.evaluate("() => window.__xiaoyuDebug.teleport(1200, 560)")
     page.wait_for_timeout(140)
     page.keyboard.press("2")
-    page.wait_for_timeout(220)
+    page.wait_for_timeout(200)
 
     page.evaluate("() => window.__xiaoyuDebug.teleport(1200, 1040)")
     page.wait_for_timeout(140)
     page.keyboard.press("1")
-    page.wait_for_timeout(220)
+    page.wait_for_timeout(200)
 
     page.evaluate("() => window.__xiaoyuDebug.teleport(1010, 620)")
     page.wait_for_timeout(140)
     page.keyboard.press("3")
+    page.wait_for_timeout(200)
+
+    page.evaluate("() => window.__xiaoyuDebug.teleport(1390, 620)")
+    page.wait_for_timeout(140)
+    page.keyboard.press("4")
     page.wait_for_timeout(220)
-    page.keyboard.press("e")
-    page.wait_for_timeout(260)
+
+    four_build_snap = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()")
+    four_buildings = four_build_snap.get("buildings", []) if isinstance(four_build_snap, dict) else []
+    has_windmill = any(b.get("type") == "windmill" for b in four_buildings)
+    build4_ok = len(four_buildings) >= 4 and has_windmill
+
+    # 在东北角台测试 X 拆除返还资源
+    wood_before_demolish = four_build_snap.get("wood", 0)
+    crystal_before_demolish = four_build_snap.get("crystal", 0)
+    count_before_demolish = len(four_buildings)
+    page.keyboard.press("x")
+    page.wait_for_timeout(220)
+    after_demolish_snap = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()")
+    after_demolish_blds = after_demolish_snap.get("buildings", []) if isinstance(after_demolish_snap, dict) else []
+    demolish_ok = (
+        len(after_demolish_blds) == count_before_demolish - 1
+        and (
+            after_demolish_snap.get("wood", 0) > wood_before_demolish
+            or after_demolish_snap.get("crystal", 0) > crystal_before_demolish
+        )
+    )
+
+    # 重新补建风车并去北门基座把水枪哨塔升至 Lv3 分支进化
+    page.keyboard.press("4")
+    page.wait_for_timeout(180)
+    page.evaluate("() => window.__xiaoyuDebug.teleport(1200, 560)")
+    page.wait_for_timeout(160)
+    page.keyboard.press("e")  # Lv1 -> Lv2
+    page.wait_for_timeout(220)
+    branch_btns_visible = page.evaluate(
+        """() => {
+            const a = document.getElementById('btn-pad-branch-a');
+            const b = document.getElementById('btn-pad-branch-b');
+            return Boolean(a && !a.classList.contains('hidden') && b && !b.classList.contains('hidden'));
+        }"""
+    )
+    if branch_btns_visible:
+        page.click("#btn-pad-branch-a")
+    else:
+        page.keyboard.press("e")
+    page.wait_for_timeout(240)
 
     build_snap = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()")
     buildings = build_snap.get("buildings", []) if isinstance(build_snap, dict) else []
-    build_ok = len(buildings) >= 3
+    pad_n = next((b for b in buildings if b.get("padId") == "pad_n"), None)
+    lv3_branch_ok = bool(
+        branch_btns_visible
+        and pad_n
+        and int(pad_n.get("level") or pad_n.get("lv") or 0) >= 3
+        and bool(pad_n.get("branch") or pad_n.get("branchId"))
+    )
+    build_ok = len(buildings) >= 4 and build4_ok and demolish_ok and lv3_branch_ok
     page.screenshot(path=str(SHOTS_DIR / "03_build_and_day_desktop.png"))
 
     # 切入第 1 夜
@@ -285,7 +401,7 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
     page.screenshot(path=str(SHOTS_DIR / "05_boss_night3_desktop.png"))
 
     # 击倒 Boss 与夜3余怪触发胜利结算弹窗
-    for _ in range(30):
+    for _ in range(35):
         modal_open = page.evaluate(
             "() => !document.getElementById('modal-result')?.classList.contains('hidden')"
         )
@@ -308,11 +424,16 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
     context.close()
     passed = (
         lobby_overflow["ok"]
+        and lobby_cards["modes"] == 3
+        and lobby_cards["weapons"] == 4
+        and terrain_baked
+        and perf_ok
         and silent_ok
         and speak_ok
         and collect_ok
         and wrong_ok
         and build_ok
+        and perk_ok
         and night1_snap.get("phase") == "night"
         and bool(victory_modal_open)
         and wrong_cards_count >= 1
@@ -322,12 +443,20 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
         "name": "2_desktop_http_1280x800",
         "passed": passed,
         "lobbyOverflow": lobby_overflow,
+        "lobbyCards": lobby_cards,
+        "terrainBaked": terrain_baked,
+        "avgFrameMs": avg_frame_ms,
         "silentStartOk": silent_ok,
         "speakOk": speak_ok,
         "mp3Statuses": [r["status"] for r in mp3_responses],
         "collectOk": collect_ok,
         "wrongOk": wrong_ok,
+        "build4Ok": build4_ok,
+        "demolishOk": demolish_ok,
+        "lv3BranchOk": lv3_branch_ok,
         "buildCount": len(buildings),
+        "perkOk": perk_ok,
+        "activePerks": active_perks,
         "victoryModalOpen": victory_modal_open,
         "resultWrongCards": wrong_cards_count,
         "errors": bucket,
@@ -370,6 +499,7 @@ def run_mobile_landscape_scenario(browser: Browser, url: str) -> dict[str, Any]:
 
     page.goto(url, wait_until="networkidle")
     page.wait_for_timeout(300)
+    lobby_overflow = check_no_horizontal_overflow(page)
     page.click("#btn-start-game")
     page.wait_for_timeout(450)
 
@@ -395,7 +525,6 @@ def run_mobile_landscape_scenario(browser: Browser, url: str) -> dict[str, Any]:
     )
 
     before = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()?.hero")
-    # 拖动左下角摇杆区（左半屏）验证坐标变化
     box = page.evaluate(
         """() => {
             const r = document.getElementById('joystick-base').getBoundingClientRect();
@@ -405,9 +534,17 @@ def run_mobile_landscape_scenario(browser: Browser, url: str) -> dict[str, Any]:
     page.mouse.move(box["cx"], box["cy"])
     page.mouse.down()
     page.mouse.move(box["cx"] + 36, box["cy"] - 18, steps=6)
-    page.wait_for_timeout(380)
+    page.wait_for_timeout(200)
+    dragging_hidden_ok = page.evaluate(
+        "() => Boolean(document.getElementById('touch-joystick')?.classList.contains('is-dragging'))"
+    )
+    page.wait_for_timeout(200)
     page.screenshot(path=str(SHOTS_DIR / "08_mobile_landscape.png"))
     page.mouse.up()
+    page.wait_for_timeout(120)
+    released_restored_ok = page.evaluate(
+        "() => !document.getElementById('touch-joystick')?.classList.contains('is-dragging')"
+    )
 
     after = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()?.hero")
     moved = False
@@ -418,18 +555,24 @@ def run_mobile_landscape_scenario(browser: Browser, url: str) -> dict[str, Any]:
 
     context.close()
     passed = (
-        play_overflow["ok"]
+        lobby_overflow["ok"]
+        and play_overflow["ok"]
         and hud["ok"]
         and touch_check["ok"]
         and moved
+        and dragging_hidden_ok
+        and released_restored_ok
         and not has_any_errors(bucket)
     )
     return {
         "name": "4_mobile_landscape_844x390",
         "passed": passed,
+        "lobbyOverflow": lobby_overflow,
         "playOverflow": play_overflow,
         "hud": hud,
         "touchCheck": touch_check,
+        "joystickIsDraggingOk": dragging_hidden_ok,
+        "joystickReleasedOk": released_restored_ok,
         "heroMovedByJoystick": moved,
         "beforeHero": before,
         "afterHero": after,
@@ -474,13 +617,97 @@ def run_mobile_portrait_scenario(browser: Browser, url: str) -> dict[str, Any]:
     }
 
 
+def run_modes_and_weapons_scenario(browser: Browser, url: str) -> dict[str, Any]:
+    bucket = new_error_bucket()
+    context = browser.new_context(viewport={"width": 1280, "height": 800})
+    page = context.new_page()
+    attach_error_listeners(page, bucket)
+
+    page.goto(url, wait_until="networkidle")
+    page.wait_for_timeout(300)
+
+    # 1) 切换到「回旋彩墨镖 + 无尽割草」进场
+    page.click('[data-mode-id="endless"]')
+    page.click('[data-weapon-id="boomerang"]')
+    page.wait_for_timeout(150)
+    page.click("#btn-start-game")
+    page.wait_for_timeout(550)
+
+    # 开火产生回旋镖
+    page.evaluate("() => window.__xiaoyuDebug.setVirtualInput({ firing: true })")
+    page.wait_for_timeout(360)
+    endless_snap_fire = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()")
+    page.evaluate("() => window.__xiaoyuDebug.setVirtualInput({ firing: false })")
+
+    page.evaluate("() => window.__xiaoyuDebug.hitTarget('correct')")
+    page.wait_for_timeout(200)
+    endless_snap = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()")
+    page.screenshot(path=str(SHOTS_DIR / "12_endless_mode.png"))
+
+    boomerang_fired = False
+    if isinstance(endless_snap_fire, dict):
+        boomerang_fired = (
+            len(endless_snap_fire.get("boomerangs", []) or []) > 0
+            or len(endless_snap_fire.get("projectiles", []) or []) > 0
+            or int(endless_snap_fire.get("boomerangCount", 0) or 0) > 0
+            or int(endless_snap_fire.get("projectileCount", 0) or 0) > 0
+        )
+
+    endless_ok = (
+        isinstance(endless_snap, dict)
+        and endless_snap.get("mode") == "endless"
+        and endless_snap.get("weaponId") == "boomerang"
+        and boomerang_fired
+        and endless_snap.get("wordsLearnedCount", 0) >= 1
+    )
+
+    # 2) 返回大厅切换到「连锁闪电笔 + 极速突袭」进场
+    page.click("#btn-back-lobby")
+    page.wait_for_timeout(250)
+    page.click('[data-mode-id="blitz"]')
+    page.click('[data-weapon-id="lightning"]')
+    page.wait_for_timeout(150)
+    page.click("#btn-start-game")
+    page.wait_for_timeout(550)
+
+    page.evaluate("() => window.__xiaoyuDebug.hitTarget('correct')")
+    page.wait_for_timeout(220)
+    page.evaluate("() => window.__xiaoyuDebug.hitTarget('enemy')")
+    page.wait_for_timeout(220)
+    blitz_snap = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()")
+    page.screenshot(path=str(SHOTS_DIR / "13_blitz_mode.png"))
+
+    blitz_ok = (
+        isinstance(blitz_snap, dict)
+        and blitz_snap.get("mode") == "blitz"
+        and blitz_snap.get("weaponId") == "lightning"
+        and float(blitz_snap.get("blitzScore", 0) or 0) > 0
+    )
+
+    context.close()
+    passed = endless_ok and blitz_ok and not has_any_errors(bucket)
+    return {
+        "name": "6_modes_and_weapons_1280x800",
+        "passed": passed,
+        "endlessOk": endless_ok,
+        "endlessMode": endless_snap.get("mode") if isinstance(endless_snap, dict) else None,
+        "endlessWeapon": endless_snap.get("weaponId") if isinstance(endless_snap, dict) else None,
+        "boomerangFired": boomerang_fired,
+        "blitzOk": blitz_ok,
+        "blitzMode": blitz_snap.get("mode") if isinstance(blitz_snap, dict) else None,
+        "blitzWeapon": blitz_snap.get("weaponId") if isinstance(blitz_snap, dict) else None,
+        "blitzScore": blitz_snap.get("blitzScore") if isinstance(blitz_snap, dict) else 0,
+        "errors": bucket,
+    }
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="小鱼岛守卫战 Playwright 全端验收脚本")
+    parser = argparse.ArgumentParser(description="小鱼岛守卫战 v2.0 Playwright 6 维度全端验收脚本")
     parser.add_argument("--url", default="http://127.0.0.1:8915", help="本地 HTTP 服务地址")
     parser.add_argument(
         "--file",
         action="store_true",
-        help="显式包含/仅运行 file:/// 校验（默认同时跑全 5 场景）",
+        help="显式包含/仅运行 file:/// 校验（默认同时跑全 6 场景）",
     )
     parser.add_argument(
         "--file-only",
@@ -501,6 +728,7 @@ def main() -> int:
                 results.append(run_ipad_scenario(browser, args.url))
                 results.append(run_mobile_landscape_scenario(browser, args.url))
                 results.append(run_mobile_portrait_scenario(browser, args.url))
+                results.append(run_modes_and_weapons_scenario(browser, args.url))
         finally:
             browser.close()
 

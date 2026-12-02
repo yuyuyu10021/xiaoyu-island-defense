@@ -1,11 +1,20 @@
 /**
- * 《小鱼岛守卫战 · Word Knight》UI 壳层与引擎编排主入口 (纯 ESM)
- * - Switch 亮色阳光潮玩大厅 + 100dvh 战斗舞台 + 双弹窗 + 15 分钟护眼提醒
+ * 《小鱼岛守卫战 · Word Knight》v2.0 UI 壳层与引擎编排主入口 (纯 ESM)
+ * - Switch 亮色阳光潮玩大厅（3 模式 × 4 武器 × 学科单元难度）
+ * - 100dvh 战斗舞台 + 模式自适应 HUD + 肉鸽三选一弹窗 + Lv3 分支进化/拆除建造栏 + 15 分钟护眼提醒
  * - 全端响应式：桌面 1280×800 / iPad 1024×768 / 手机横屏 844×390 / 手机竖屏 390×844
  * - 全局调试钩子 window.__xiaoyuDebug
  */
 
-import { SUBJECT_PACKS, DIFFICULTIES, BUILDINGS, WORLD_CONFIG } from '../data/catalog.js';
+import {
+  SUBJECT_PACKS,
+  DIFFICULTIES,
+  BUILDINGS,
+  WORLD_CONFIG,
+  GAME_MODES,
+  HERO_WEAPONS,
+  PERK_POOL,
+} from '../data/catalog.js';
 import {
   loadProfile,
   saveProfile,
@@ -43,6 +52,10 @@ const memoryBridge = {
 
 const WOOD_ICO_HTML =
   '<svg class="ico-wood" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="4" width="13" height="8" rx="2.5" fill="#D97706" stroke="#1E293B" stroke-width="1.4"/><line x1="4.5" y1="6.8" x2="11.5" y2="6.8" stroke="#FEF3C7" stroke-width="1.2" stroke-linecap="round"/><line x1="5.5" y1="9.2" x2="10.5" y2="9.2" stroke="#92400E" stroke-width="1.2" stroke-linecap="round"/></svg>';
+
+const PERK_MAP = new Map(PERK_POOL.map((p) => [p.id, p]));
+const MODE_MAP = new Map(GAME_MODES.map((m) => [m.id, m]));
+const WEAPON_MAP = new Map(HERO_WEAPONS.map((w) => [w.id, w]));
 
 function createEl(tag, className, text) {
   const el = document.createElement(tag);
@@ -93,8 +106,15 @@ function bootApp() {
     statToday: document.getElementById('stat-today'),
     statWrong: document.getElementById('stat-wrong'),
     statCoins: document.getElementById('stat-coins'),
+    statEndless: document.getElementById('stat-endless'),
+    statBlitz: document.getElementById('stat-blitz'),
     btnLobbyMute: document.getElementById('btn-lobby-mute'),
     btnLobbyBgm: document.getElementById('btn-lobby-bgm'),
+    heroModeTag: document.getElementById('hero-mode-tag'),
+    heroLoadoutTxt: document.getElementById('hero-loadout-txt'),
+    heroLoadoutDesc: document.getElementById('hero-loadout-desc'),
+    modeSelector: document.getElementById('mode-selector'),
+    weaponSelector: document.getElementById('weapon-selector'),
     subjectPacks: document.getElementById('subject-packs'),
     unitSelector: document.getElementById('unit-selector'),
     unitWordSummary: document.getElementById('unit-word-summary'),
@@ -108,12 +128,18 @@ function bootApp() {
     hudPhaseBadge: document.getElementById('hud-phase-badge'),
     hudTimer: document.getElementById('hud-timer'),
     btnSkipDay: document.getElementById('btn-skip-day'),
+    hudBaseItem: document.getElementById('hud-base-item'),
     hudBaseBar: document.getElementById('hud-base-bar'),
     hudBaseTxt: document.getElementById('hud-base-txt'),
+    hudHeroItem: document.getElementById('hud-hero-item'),
     hudHeroBar: document.getElementById('hud-hero-bar'),
     hudHeroTxt: document.getElementById('hud-hero-txt'),
+    hudWoodPill: document.getElementById('hud-wood-pill'),
     hudWood: document.getElementById('hud-wood'),
+    hudCrystalPill: document.getElementById('hud-crystal-pill'),
     hudCrystal: document.getElementById('hud-crystal'),
+    hudBlitzScorePill: document.getElementById('hud-blitz-score-pill'),
+    hudBlitzScore: document.getElementById('hud-blitz-score'),
     hudComboPill: document.getElementById('hud-combo-pill'),
     hudCombo: document.getElementById('hud-combo'),
 
@@ -127,10 +153,16 @@ function bootApp() {
     wrongFeedbackText: document.getElementById('wrong-feedback-text'),
 
     hudNightPanel: document.getElementById('hud-night-panel'),
+    nightWaveTitle: document.getElementById('night-wave-title'),
     hudEnemiesLeft: document.getElementById('hud-enemies-left'),
+    nightCrateBanner: document.getElementById('night-crate-banner'),
+    nightCrateZh: document.getElementById('night-crate-zh'),
+    btnNightCrateSpeak: document.getElementById('btn-night-crate-speak'),
     bossHpWrap: document.getElementById('boss-hp-wrap'),
     bossHpTxt: document.getElementById('boss-hp-txt'),
     bossHpBar: document.getElementById('boss-hp-bar'),
+
+    hudPerksStrip: document.getElementById('hud-perks-strip'),
 
     playEyecareTimer: document.getElementById('play-eyecare-timer'),
     btnPlayMute: document.getElementById('btn-play-mute'),
@@ -152,11 +184,17 @@ function bootApp() {
     existingHpTxt: document.getElementById('existing-hp-txt'),
     btnPadUpgrade: document.getElementById('btn-pad-upgrade'),
     upgradeBtnLabel: document.getElementById('upgrade-btn-label'),
+    btnPadBranchA: document.getElementById('btn-pad-branch-a'),
+    branchALabel: document.getElementById('branch-a-label'),
+    btnPadBranchB: document.getElementById('btn-pad-branch-b'),
+    branchBLabel: document.getElementById('branch-b-label'),
     btnPadRepair: document.getElementById('btn-pad-repair'),
     repairBtnLabel: document.getElementById('repair-btn-label'),
+    btnPadDemolish: document.getElementById('btn-pad-demolish'),
 
     // 触控按键区
     touchControls: document.getElementById('touch-controls'),
+    touchJoystick: document.getElementById('touch-joystick'),
     joystickThumb: document.getElementById('joystick-thumb'),
     btnTouchAttack: document.getElementById('btn-touch-attack'),
     btnTouchRoll: document.getElementById('btn-touch-roll'),
@@ -172,10 +210,16 @@ function bootApp() {
     btnCloseWrongFoot: document.getElementById('btn-close-wrong-foot'),
     btnClearWrong: document.getElementById('btn-clear-wrong'),
 
+    modalPerk: document.getElementById('modal-perk'),
+    perkModalTitle: document.getElementById('perk-modal-title'),
+    perkModalSub: document.getElementById('perk-modal-sub'),
+    perkCardsGrid: document.getElementById('perk-cards-grid'),
+
     modalResult: document.getElementById('modal-result'),
     resultStars: document.getElementById('result-stars'),
     modalResultTitle: document.getElementById('modal-result-title'),
     resultSubtitle: document.getElementById('result-subtitle'),
+    resultModeBanner: document.getElementById('result-mode-banner'),
     resKills: document.getElementById('res-kills'),
     resWords: document.getElementById('res-words'),
     resCombo: document.getElementById('res-combo'),
@@ -187,17 +231,28 @@ function bootApp() {
 
   const profile = loadProfile();
   const appState = {
+    gameMode: MODE_MAP.has(profile.gameMode) ? profile.gameMode : 'classic',
+    weaponId: WEAPON_MAP.has(profile.weaponId) ? profile.weaponId : 'blaster',
     subjectId: 'en-g3',
     unitScope: profile.unitScope || 'all',
     difficulty: DIFFICULTIES[profile.difficulty] ? profile.difficulty : 'standard',
     currentBountyWord: null,
     activePad: null,
+    activeBranchIds: null,
+    perkChoices: [],
+    lastPerkStripSig: '',
     hudState: {
+      mode: MODE_MAP.has(profile.gameMode) ? profile.gameMode : 'classic',
+      weaponId: WEAPON_MAP.has(profile.weaponId) ? profile.weaponId : 'blaster',
       day: 1,
+      wave: 1,
       totalDays: WORLD_CONFIG.totalDays,
       phase: 'day',
       wood: 0,
       crystal: 0,
+      blitzScore: 0,
+      cratesCount: 0,
+      activePerks: {},
     },
     inPlay: false,
     touchManualOverride: null,
@@ -223,6 +278,8 @@ function bootApp() {
 
   function persistPrefs() {
     const latest = loadProfile();
+    latest.gameMode = appState.gameMode;
+    latest.weaponId = appState.weaponId;
     latest.unitScope = appState.unitScope;
     latest.difficulty = appState.difficulty;
     latest.soundMuted = audio.isMuted();
@@ -241,7 +298,8 @@ function bootApp() {
       if (btn === els.btnPlayMute) {
         btn.textContent = isMuted ? '🔇' : '🔊';
       } else {
-        btn.querySelector('.chip-ico').textContent = isMuted ? '🔇' : '🔊';
+        const ico = btn.querySelector('.chip-ico');
+        if (ico) ico.textContent = isMuted ? '🔇' : '🔊';
       }
     });
 
@@ -257,10 +315,27 @@ function bootApp() {
     if (els.statToday) els.statToday.textContent = String(stats.todayPracticed || 0);
     if (els.statWrong) els.statWrong.textContent = String(stats.wrongCount || 0);
     if (els.statCoins) els.statCoins.textContent = String(stats.coins || 0);
+    if (els.statEndless) els.statEndless.textContent = `${stats.bestEndlessWave || 0}波`;
+    if (els.statBlitz) els.statBlitz.textContent = `${stats.bestBlitzScore || 0}分`;
     if (els.lobbyWrongBadge) {
       const count = stats.wrongCount || 0;
       els.lobbyWrongBadge.textContent = String(count);
       els.lobbyWrongBadge.classList.toggle('hidden', count <= 0);
+    }
+    renderModeSelector(stats);
+  }
+
+  function syncHeroLoadoutPreview() {
+    const modeObj = MODE_MAP.get(appState.gameMode) || GAME_MODES[0];
+    const weaponObj = WEAPON_MAP.get(appState.weaponId) || HERO_WEAPONS[0];
+    if (els.heroModeTag) {
+      els.heroModeTag.textContent = `${modeObj.icon} ${modeObj.name}`;
+    }
+    if (els.heroLoadoutTxt) {
+      els.heroLoadoutTxt.textContent = `${modeObj.icon} ${modeObj.name} × ${weaponObj.icon} ${weaponObj.name}`;
+    }
+    if (els.heroLoadoutDesc) {
+      els.heroLoadoutDesc.textContent = `${weaponObj.desc} · ${modeObj.desc}`;
     }
   }
 
@@ -275,15 +350,100 @@ function bootApp() {
   }
 
   function pulseSpeakButtons() {
-    [els.btnSpeakWord, els.btnTouchSpeak].forEach((btn) => {
+    [els.btnSpeakWord, els.btnTouchSpeak, els.btnNightCrateSpeak].forEach((btn) => {
       if (btn) btn.classList.add('is-speaking');
     });
     clearTimeout(appState.speakPulseTimer);
     appState.speakPulseTimer = setTimeout(() => {
-      [els.btnSpeakWord, els.btnTouchSpeak].forEach((btn) => {
+      [els.btnSpeakWord, els.btnTouchSpeak, els.btnNightCrateSpeak].forEach((btn) => {
         if (btn) btn.classList.remove('is-speaking');
       });
     }, 850);
+  }
+
+  function renderModeSelector(statsOverride = null) {
+    if (!els.modeSelector) return;
+    const stats = statsOverride || getStats();
+    els.modeSelector.innerHTML = '';
+
+    for (const mode of GAME_MODES) {
+      const btn = createEl('button', 'mode-card');
+      btn.type = 'button';
+      btn.dataset.modeId = mode.id;
+      btn.classList.toggle('active', appState.gameMode === mode.id);
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', String(appState.gameMode === mode.id));
+
+      let recordBadge = mode.badge;
+      if (mode.id === 'classic' && stats.bestStars > 0) {
+        recordBadge = `${'⭐'.repeat(stats.bestStars)}`;
+      } else if (mode.id === 'endless' && stats.bestEndlessWave > 0) {
+        recordBadge = `最高第${stats.bestEndlessWave}波`;
+      } else if (mode.id === 'blitz' && stats.bestBlitzScore > 0) {
+        recordBadge = `最高${stats.bestBlitzScore}分`;
+      }
+
+      const head = createEl('div', 'mode-head');
+      head.appendChild(createEl('span', 'mode-name', `${mode.icon} ${mode.name}`));
+      head.appendChild(createEl('span', 'mode-record-badge', recordBadge));
+      btn.appendChild(head);
+      btn.appendChild(createEl('span', 'mode-desc', mode.desc));
+
+      btn.addEventListener('click', () => {
+        audio.unlock?.();
+        audio.playSfx?.('click');
+        selectMode(mode.id);
+      });
+
+      els.modeSelector.appendChild(btn);
+    }
+  }
+
+  function renderWeaponSelector() {
+    if (!els.weaponSelector) return;
+    els.weaponSelector.innerHTML = '';
+
+    for (const w of HERO_WEAPONS) {
+      const btn = createEl('button', 'weapon-card');
+      btn.type = 'button';
+      btn.dataset.weaponId = w.id;
+      btn.title = w.desc;
+      btn.classList.toggle('active', appState.weaponId === w.id);
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', String(appState.weaponId === w.id));
+
+      const head = createEl('div', 'weapon-head');
+      head.appendChild(createEl('span', 'weapon-ico', w.icon));
+      head.appendChild(createEl('span', 'weapon-name', w.name));
+      btn.appendChild(head);
+      btn.appendChild(createEl('span', 'weapon-tag', w.tag));
+
+      btn.addEventListener('click', () => {
+        audio.unlock?.();
+        audio.playSfx?.('click');
+        selectWeapon(w.id);
+      });
+
+      els.weaponSelector.appendChild(btn);
+    }
+  }
+
+  function selectMode(modeId) {
+    if (!MODE_MAP.has(modeId)) return false;
+    appState.gameMode = modeId;
+    persistPrefs();
+    renderModeSelector();
+    syncHeroLoadoutPreview();
+    return true;
+  }
+
+  function selectWeapon(weaponId) {
+    if (!WEAPON_MAP.has(weaponId)) return false;
+    appState.weaponId = weaponId;
+    persistPrefs();
+    renderWeaponSelector();
+    syncHeroLoadoutPreview();
+    return true;
   }
 
   function renderSubjectPacks() {
@@ -474,6 +634,92 @@ function bootApp() {
     els.modalWrong?.classList.add('hidden');
   }
 
+  function choosePerk(perkId) {
+    if (!perkId) return false;
+    const res = engine?.selectPerk?.(perkId);
+    audio.playSfx?.('success');
+    appState.perkChoices = [];
+    els.modalPerk?.classList.add('hidden');
+    return res !== false;
+  }
+
+  function handlePerkChoice({ choices, reason } = {}) {
+    const list = Array.isArray(choices) ? choices.slice(0, 3) : [];
+    if (list.length === 0) return;
+    appState.perkChoices = list;
+
+    if (els.perkModalTitle) {
+      els.perkModalTitle.textContent =
+        reason === 'wave' ? '🌊 波次突破 · 选一项强力词条！' : '✨ 词学觉醒 · 选一项海岛词条！';
+    }
+    if (els.perkCardsGrid) {
+      els.perkCardsGrid.innerHTML = '';
+      list.forEach((rawPerk, index) => {
+        const meta = PERK_MAP.get(rawPerk.id) || rawPerk;
+        const perk = { ...meta, ...rawPerk };
+        const curStack = Number(
+          perk.currentStack ?? perk.stack ?? appState.hudState.activePerks?.[perk.id] ?? 0
+        );
+        const maxStack = Number(perk.maxStack ?? 3);
+        const nextStack = Math.min(maxStack, curStack + 1);
+
+        const card = createEl('button', 'perk-card');
+        card.type = 'button';
+        card.dataset.perkId = perk.id;
+        card.dataset.choiceIndex = String(index);
+
+        card.appendChild(createEl('span', 'perk-card-num', String(index + 1)));
+        card.appendChild(createEl('span', 'perk-card-cat', perk.category || '强化'));
+        card.appendChild(createEl('div', 'perk-card-icon', perk.icon || '✨'));
+        card.appendChild(createEl('h3', 'perk-card-name', perk.name || perk.id));
+        card.appendChild(
+          createEl(
+            'span',
+            'perk-card-stack',
+            curStack >= maxStack ? `已满层 Lv.${maxStack}` : `Lv.${curStack} → Lv.${nextStack}`
+          )
+        );
+        card.appendChild(createEl('p', 'perk-card-desc', perk.desc || ''));
+
+        card.addEventListener('click', () => {
+          audio.unlock?.();
+          choosePerk(perk.id);
+        });
+
+        els.perkCardsGrid.appendChild(card);
+      });
+    }
+
+    els.modalPerk?.classList.remove('hidden');
+  }
+
+  function renderPerksStrip(activePerks) {
+    if (!els.hudPerksStrip) return;
+    const entries = activePerks && typeof activePerks === 'object'
+      ? Object.entries(activePerks).filter(([, lv]) => Number(lv) > 0)
+      : [];
+    const sig = entries.map(([id, lv]) => `${id}:${lv}`).join('|');
+    if (sig === appState.lastPerkStripSig) return;
+    appState.lastPerkStripSig = sig;
+
+    if (entries.length === 0) {
+      els.hudPerksStrip.innerHTML = '';
+      els.hudPerksStrip.classList.add('hidden');
+      return;
+    }
+
+    els.hudPerksStrip.innerHTML = '';
+    for (const [id, lv] of entries) {
+      const perk = PERK_MAP.get(id);
+      const icon = perk?.icon || '✨';
+      const name = perk?.name || id;
+      const chip = createEl('span', 'perk-chip', `${icon}×${lv}`);
+      chip.title = `${name} Lv.${lv}`;
+      els.hudPerksStrip.appendChild(chip);
+    }
+    els.hudPerksStrip.classList.remove('hidden');
+  }
+
   function renderBuildOptionsMarkup() {
     if (!els.buildOptions) return;
     els.buildOptions.innerHTML = '';
@@ -481,13 +727,16 @@ function bootApp() {
       { type: 'wall', key: '1' },
       { type: 'turret', key: '2' },
       { type: 'frost', key: '3' },
+      { type: 'windmill', key: '4' },
     ];
     for (const slot of order) {
       const cfg = BUILDINGS[slot.type];
+      if (!cfg) continue;
       const lv1 = cfg.levels[0];
       const btn = createEl('button', 'build-card-btn');
       btn.type = 'button';
       btn.dataset.buildType = slot.type;
+      btn.title = cfg.shortDesc || '';
 
       const top = createEl('div', 'build-card-top');
       top.appendChild(createEl('span', '', `${cfg.icon} ${cfg.name}`));
@@ -523,7 +772,10 @@ function bootApp() {
         els.touchBuildLbl.textContent = near && padInfo.building ? '升级' : '建造';
       }
     }
-    if (!near) return;
+    if (!near) {
+      appState.activeBranchIds = null;
+      return;
+    }
 
     if (els.buildPadName) {
       els.buildPadName.textContent =
@@ -535,6 +787,7 @@ function bootApp() {
     const bld = padInfo.building || null;
 
     if (!bld) {
+      appState.activeBranchIds = null;
       if (els.buildPadStatus) els.buildPadStatus.textContent = '空基座 · 选择建筑';
       els.buildOptions?.classList.remove('hidden');
       els.buildExisting?.classList.add('hidden');
@@ -554,13 +807,21 @@ function bootApp() {
       const maxLv = cfg.levels?.length || 3;
       const hp = Math.max(0, Math.round(Number(bld.hp) || 0));
       const maxHp = Math.max(1, Math.round(Number(bld.maxHp) || 1));
+      const branchId = bld.branch || bld.branchId || null;
+      const branchInfo = branchId && cfg.branches?.[branchId] ? cfg.branches[branchId] : null;
 
-      if (els.buildPadStatus) els.buildPadStatus.textContent = `已驻守 Lv.${lv}`;
+      if (els.buildPadStatus) {
+        els.buildPadStatus.textContent = branchInfo
+          ? `已进化 · ${branchInfo.name}`
+          : `已驻守 Lv.${lv}`;
+      }
       els.buildOptions?.classList.add('hidden');
       els.buildExisting?.classList.remove('hidden');
 
       if (els.existingName) {
-        els.existingName.textContent = `${cfg.icon || '🏰'} ${cfg.name || bld.type} Lv.${lv}`;
+        const icon = branchInfo ? branchInfo.icon : cfg.icon || '🏰';
+        const title = branchInfo ? branchInfo.name : cfg.name || bld.type;
+        els.existingName.textContent = `${icon} ${title} Lv.${lv}`;
       }
       if (els.existingHpBar) {
         els.existingHpBar.style.width = `${Math.max(0, Math.min(100, (hp / maxHp) * 100))}%`;
@@ -570,14 +831,46 @@ function bootApp() {
       }
 
       const nextCfg = cfg.levels?.[lv];
-      if (els.btnPadUpgrade && els.upgradeBtnLabel) {
-        if (!nextCfg || lv >= maxLv) {
-          els.upgradeBtnLabel.textContent = '已满级';
-          els.btnPadUpgrade.disabled = true;
-        } else {
-          const canUp = wood >= nextCfg.wood && crystal >= nextCfg.crystal;
-          els.upgradeBtnLabel.innerHTML = `升级 ${WOOD_ICO_HTML}${nextCfg.wood}${nextCfg.crystal ? ` 💎${nextCfg.crystal}` : ''}`;
-          els.btnPadUpgrade.disabled = !canUp;
+      const canUp = Boolean(nextCfg && wood >= nextCfg.wood && crystal >= nextCfg.crystal);
+      const branchList = cfg.branches && lv === 2 && nextCfg ? Object.values(cfg.branches) : null;
+
+      if (branchList && branchList.length >= 2) {
+        const [branchA, branchB] = branchList;
+        appState.activeBranchIds = [branchA.id, branchB.id];
+
+        els.btnPadUpgrade?.classList.add('hidden');
+        els.btnPadBranchA?.classList.remove('hidden');
+        els.btnPadBranchB?.classList.remove('hidden');
+
+        const costHtml = `${WOOD_ICO_HTML}${nextCfg.wood}${nextCfg.crystal ? ` 💎${nextCfg.crystal}` : ''}`;
+        if (els.branchALabel) {
+          els.branchALabel.innerHTML = `${escapeHtml(branchA.icon)} ${escapeHtml(branchA.name)} ${costHtml}`;
+        }
+        if (els.branchBLabel) {
+          els.branchBLabel.innerHTML = `${escapeHtml(branchB.icon)} ${escapeHtml(branchB.name)} ${costHtml}`;
+        }
+        if (els.btnPadBranchA) {
+          els.btnPadBranchA.title = branchA.desc || '';
+          els.btnPadBranchA.disabled = !canUp;
+        }
+        if (els.btnPadBranchB) {
+          els.btnPadBranchB.title = branchB.desc || '';
+          els.btnPadBranchB.disabled = !canUp;
+        }
+      } else {
+        appState.activeBranchIds = null;
+        els.btnPadBranchA?.classList.add('hidden');
+        els.btnPadBranchB?.classList.add('hidden');
+        els.btnPadUpgrade?.classList.remove('hidden');
+
+        if (els.btnPadUpgrade && els.upgradeBtnLabel) {
+          if (!nextCfg || lv >= maxLv) {
+            els.upgradeBtnLabel.textContent = branchInfo ? `已进化·${branchInfo.name}` : '已满级';
+            els.btnPadUpgrade.disabled = true;
+          } else {
+            els.upgradeBtnLabel.innerHTML = `升级 ${WOOD_ICO_HTML}${nextCfg.wood}${nextCfg.crystal ? ` 💎${nextCfg.crystal}` : ''}`;
+            els.btnPadUpgrade.disabled = !canUp;
+          }
         }
       }
 
@@ -600,7 +893,7 @@ function bootApp() {
   }
 
   function syncJoystickThumb() {
-    const zone = document.getElementById('touch-joystick-zone');
+    const zone = els.touchJoystick;
     if (!els.joystickThumb || !inputManager?.getJoystickVisual) return;
     const vis = inputManager.getJoystickVisual();
     if (!vis || !vis.active) {
@@ -619,7 +912,9 @@ function bootApp() {
     if (!hudState) return;
     appState.hudState = { ...appState.hudState, ...hudState };
 
+    const mode = hudState.mode || hudState.gameMode || appState.gameMode || 'classic';
     const day = Number(hudState.day || 1);
+    const wave = Number(hudState.wave ?? hudState.day ?? 1);
     const totalDays = Number(hudState.totalDays || WORLD_CONFIG.totalDays || 3);
     const rawPhase = hudState.phase || 'day';
     const phase =
@@ -632,7 +927,7 @@ function bootApp() {
             : 'day';
     const timeLeft = Math.max(0, Math.ceil(Number(hudState.timeLeft ?? hudState.phaseTimer ?? 0)));
 
-    // 统计夜晚击杀数（当同夜敌怪数量减少时累计）
+    // 统计夜晚/突袭击杀数
     const enemyCountNow = Math.max(
       0,
       Math.floor(Number(hudState.enemiesRemaining ?? hudState.enemiesLeft ?? hudState.enemyCount ?? 0))
@@ -643,15 +938,46 @@ function bootApp() {
     appState.prevPhase = phase;
     appState.prevEnemyCount = enemyCountNow;
 
-    if (els.hudDayBadge) els.hudDayBadge.textContent = `第 ${day}/${totalDays} 天`;
-    if (els.hudPhaseBadge) {
-      els.hudPhaseBadge.textContent =
-        phase === 'night' ? '🌙 夜晚' : phase === 'victory' ? '🏆 胜利' : phase === 'defeat' ? '🛡️ 整备' : '☀️ 白天';
-      els.hudPhaseBadge.classList.toggle('is-day', phase === 'day');
-      els.hudPhaseBadge.classList.toggle('is-night', phase === 'night');
+    if (mode === 'blitz') {
+      if (els.hudDayBadge) els.hudDayBadge.textContent = '⚡ 极速突袭';
+      if (els.hudPhaseBadge) {
+        els.hudPhaseBadge.textContent = '🔥 狂热冲分';
+        els.hudPhaseBadge.classList.add('is-day');
+        els.hudPhaseBadge.classList.remove('is-night');
+      }
+      if (els.btnSkipDay) els.btnSkipDay.classList.add('hidden');
+      els.hudBaseItem?.classList.add('hidden');
+      els.hudWoodPill?.classList.add('hidden');
+      els.hudCrystalPill?.classList.add('hidden');
+      els.hudBlitzScorePill?.classList.remove('hidden');
+      if (els.hudBlitzScore) {
+        els.hudBlitzScore.textContent = String(Math.floor(Number(hudState.blitzScore ?? 0)));
+      }
+    } else {
+      els.hudBaseItem?.classList.remove('hidden');
+      els.hudWoodPill?.classList.remove('hidden');
+      els.hudCrystalPill?.classList.remove('hidden');
+      els.hudBlitzScorePill?.classList.add('hidden');
+
+      if (els.hudDayBadge) {
+        els.hudDayBadge.textContent =
+          mode === 'endless' ? `♾️ 无尽第 ${wave} 波` : `第 ${day}/${totalDays} 天`;
+      }
+      if (els.hudPhaseBadge) {
+        if (mode === 'endless') {
+          els.hudPhaseBadge.textContent =
+            phase === 'night' ? '🌙 怪潮' : phase === 'victory' ? '🏆 胜利' : phase === 'defeat' ? '🛡️ 整备' : '☀️ 整备';
+        } else {
+          els.hudPhaseBadge.textContent =
+            phase === 'night' ? '🌙 夜晚' : phase === 'victory' ? '🏆 胜利' : phase === 'defeat' ? '🛡️ 整备' : '☀️ 白天';
+        }
+        els.hudPhaseBadge.classList.toggle('is-day', phase === 'day');
+        els.hudPhaseBadge.classList.toggle('is-night', phase === 'night');
+      }
+      if (els.btnSkipDay) els.btnSkipDay.classList.toggle('hidden', phase !== 'day');
     }
+
     if (els.hudTimer) els.hudTimer.textContent = `${timeLeft}s`;
-    if (els.btnSkipDay) els.btnSkipDay.classList.toggle('hidden', phase !== 'day');
 
     const baseHp = Math.max(0, Math.round(Number(hudState.baseHp ?? WORLD_CONFIG.baseMaxHp)));
     const baseMaxHp = Math.max(1, Math.round(Number(hudState.baseMaxHp ?? WORLD_CONFIG.baseMaxHp)));
@@ -678,23 +1004,41 @@ function bootApp() {
       els.bountyComboTag.textContent = `🔥 ${combo}连击`;
     }
 
-    // 白天 / 夜晚中心面板切换
+    // 中心面板：极速突袭全程 & 白天显示悬赏词；夜晚显示波次、宝箱与 Boss
+    const showBounty = mode === 'blitz' || phase === 'day';
+    const showNight = mode !== 'blitz' && phase === 'night';
     if (els.hudBountyPanel && els.hudNightPanel) {
-      els.hudBountyPanel.classList.toggle('hidden', phase !== 'day');
-      els.hudNightPanel.classList.toggle('hidden', phase !== 'night');
+      els.hudBountyPanel.classList.toggle('hidden', !showBounty);
+      els.hudNightPanel.classList.toggle('hidden', !showNight);
     }
 
-    if (phase === 'night') {
+    if (showNight) {
+      if (els.nightWaveTitle) {
+        els.nightWaveTitle.textContent =
+          mode === 'endless' ? `♾️ 无尽第 ${wave} 波怪潮中` : '🌙 夜晚怪潮守卫中';
+      }
       const enemiesLeft = Math.max(
         0,
         Math.floor(Number(hudState.enemiesRemaining ?? hudState.enemiesLeft ?? hudState.enemyCount ?? 0))
       );
       if (els.hudEnemiesLeft) els.hudEnemiesLeft.textContent = String(enemiesLeft);
 
+      const cratesCount = Number(hudState.cratesCount ?? 0);
+      const crateWord = hudState.bountyWord || appState.currentBountyWord;
+      const showCrate = cratesCount > 0 && Boolean(crateWord);
+      if (els.nightCrateBanner) {
+        els.nightCrateBanner.classList.toggle('hidden', !showCrate);
+        if (showCrate && els.nightCrateZh) {
+          els.nightCrateZh.textContent = `${crateWord.zh || crateWord.en || ''} ${crateWord.emoji || ''}`.trim();
+        }
+      }
+
       const bossObj = hudState.boss && typeof hudState.boss === 'object' ? hudState.boss : null;
       const bossHp = Number(bossObj ? bossObj.hp : hudState.bossHp ?? 0);
       const bossMaxHp = Math.max(1, Number(bossObj ? bossObj.maxHp : hudState.bossMaxHp ?? 760));
-      const bossActive = Boolean(bossObj?.active ?? hudState.bossActive ?? (bossObj && bossHp > 0) ?? (day >= 3 && bossHp > 0));
+      const bossActive = Boolean(
+        bossObj?.active ?? hudState.bossActive ?? (bossObj && bossHp > 0) ?? (day >= 3 && bossHp > 0)
+      );
 
       if (els.bossHpWrap) {
         els.bossHpWrap.classList.toggle('hidden', !bossActive);
@@ -708,6 +1052,8 @@ function bootApp() {
         }
       }
     }
+
+    renderPerksStrip(hudState.activePerks);
 
     if (els.touchRollPct) {
       const pct = Math.max(
@@ -746,6 +1092,9 @@ function bootApp() {
     if (els.bountyZh) els.bountyZh.textContent = word.zh || word.en || '';
     if (els.bountyEmoji) els.bountyEmoji.textContent = word.emoji || '✨';
     if (els.bountyPhonetic) els.bountyPhonetic.textContent = word.phonetic || '';
+    if (els.nightCrateZh) {
+      els.nightCrateZh.textContent = `${word.zh || word.en || ''} ${word.emoji || ''}`.trim();
+    }
     if (els.wrongFeedbackBanner) els.wrongFeedbackBanner.classList.add('hidden');
   }
 
@@ -771,9 +1120,13 @@ function bootApp() {
   }
 
   function handleGameOver(result = {}) {
+    els.modalPerk?.classList.add('hidden');
+    const mode = result.mode || appState.hudState.mode || appState.gameMode || 'classic';
     const victory = Boolean(result.victory);
     const wordsCount = Number(result.wordsLearnedCount ?? result.wordsCollected ?? result.words ?? 0);
     const killsCount = Number(result.kills ?? appState.sessionKills ?? 0);
+    const waveReached = Number(result.waveReached ?? result.wave ?? appState.hudState.wave ?? result.day ?? 1);
+    const blitzScore = Number(result.blitzScore ?? appState.hudState.blitzScore ?? 0);
     const baseHpRatio = Math.max(0, Number(result.baseHp ?? 0)) / Math.max(1, WORLD_CONFIG.baseMaxHp);
     const computedStars = victory
       ? result.stars || (baseHpRatio >= 0.75 ? 3 : baseHpRatio >= 0.4 ? 2 : 1)
@@ -781,7 +1134,10 @@ function bootApp() {
 
     const summary = recordRunSummary({
       victory,
+      mode,
       dayReached: result.day ?? appState.hudState.day ?? 1,
+      waveReached,
+      blitzScore,
       kills: killsCount,
       wordsCollected: wordsCount,
       wrongWordIds: appState.sessionWrongIds,
@@ -792,15 +1148,47 @@ function bootApp() {
     const stars = victory ? Math.max(1, Math.min(3, Number(summary.stars) || 3)) : 0;
 
     if (els.resultStars) {
-      els.resultStars.textContent = victory ? '⭐'.repeat(stars) : '🛡️';
+      if (mode === 'endless') {
+        els.resultStars.textContent = waveReached >= 5 ? '🏆♾️🏆' : '♾️';
+      } else if (mode === 'blitz') {
+        els.resultStars.textContent = blitzScore >= 500 ? '🏆⚡🏆' : '⚡';
+      } else {
+        els.resultStars.textContent = victory ? '⭐'.repeat(stars) : '🛡️';
+      }
     }
+
     if (els.modalResultTitle) {
-      els.modalResultTitle.textContent = victory ? '🎉 海岛守卫成功！' : '🛡️ 战术整备撤退';
+      if (mode === 'endless') {
+        els.modalResultTitle.textContent = `♾️ 无尽守岛结算 · 第 ${waveReached} 波`;
+      } else if (mode === 'blitz') {
+        els.modalResultTitle.textContent = '⚡ 极速突袭结算！';
+      } else {
+        els.modalResultTitle.textContent = victory ? '🎉 海岛守卫成功！' : '🛡️ 战术整备撤退';
+      }
     }
+
     if (els.resultSubtitle) {
-      els.resultSubtitle.textContent = victory
-        ? '小鱼和防线稳稳守住了整座海岛与单词宝藏！'
-        : '本轮收获的经验与星币已全数保留，复习错词后再战！';
+      if (mode === 'endless') {
+        els.resultSubtitle.textContent = `成功抵御至第 ${waveReached} 波怪潮，历史最高：第 ${summary.bestEndlessWave} 波！`;
+      } else if (mode === 'blitz') {
+        els.resultSubtitle.textContent = `120秒单词突袭获得 ${blitzScore} 分，历史最高：${summary.bestBlitzScore} 分！`;
+      } else {
+        els.resultSubtitle.textContent = victory
+          ? '小鱼和防线稳稳守住了整座海岛与单词宝藏！'
+          : '本轮收获的经验与星币已全数保留，复习错词后再战！';
+      }
+    }
+
+    if (els.resultModeBanner) {
+      if (mode === 'endless') {
+        els.resultModeBanner.textContent = `♾️ 到达波数：第 ${waveReached} 波 ｜ 最高纪录：第 ${summary.bestEndlessWave} 波`;
+        els.resultModeBanner.classList.remove('hidden');
+      } else if (mode === 'blitz') {
+        els.resultModeBanner.textContent = `⚡ 本局积分：${blitzScore} 分 ｜ 最高纪录：${summary.bestBlitzScore} 分`;
+        els.resultModeBanner.classList.remove('hidden');
+      } else {
+        els.resultModeBanner.classList.add('hidden');
+      }
     }
 
     if (els.resKills) els.resKills.textContent = String(killsCount);
@@ -882,6 +1270,7 @@ function bootApp() {
           onBountyChange: handleBountyChange,
           onPadNear: updateBuildBar,
           onWrongFeedback: handleWrongFeedback,
+          onPerkChoice: handlePerkChoice,
           onPhaseBanner: (b) => b?.title && showToast(b.title, 'info'),
           onToast: showToast,
           onGameOver: handleGameOver,
@@ -914,15 +1303,24 @@ function bootApp() {
     audio.unlock?.();
     audio.preloadSfx?.();
     closeWrongModal();
+    els.modalPerk?.classList.add('hidden');
     els.modalResult?.classList.add('hidden');
 
     appState.inPlay = true;
     appState.activePad = null;
+    appState.activeBranchIds = null;
+    appState.perkChoices = [];
+    appState.lastPerkStripSig = '';
     appState.currentBountyWord = null;
     appState.sessionWrongIds = [];
     appState.sessionKills = 0;
     appState.prevEnemyCount = 0;
     appState.prevPhase = 'day';
+    appState.hudState.mode = appState.gameMode;
+    appState.hudState.weaponId = appState.weaponId;
+    appState.hudState.activePerks = {};
+    renderPerksStrip({});
+
     els.screenLobby?.classList.remove('active');
     els.screenPlay?.classList.add('active');
 
@@ -937,6 +1335,9 @@ function bootApp() {
         subjectId: appState.subjectId,
         unitScope: appState.unitScope,
         difficulty: appState.difficulty,
+        mode: appState.gameMode,
+        gameMode: appState.gameMode,
+        weaponId: appState.weaponId,
       });
     });
 
@@ -947,11 +1348,22 @@ function bootApp() {
     appState.inPlay = false;
     clearInterval(appState.eyeCareInterval);
     engine?.stop?.();
+    els.modalPerk?.classList.add('hidden');
     els.modalResult?.classList.add('hidden');
     els.screenPlay?.classList.remove('active');
     els.screenLobby?.classList.add('active');
     refreshLobbyStats();
     syncAudioButtons();
+  }
+
+  function triggerSpeakBounty() {
+    audio.unlock?.();
+    if (engine?.speakCurrentWord) {
+      engine.speakCurrentWord();
+    } else if (appState.currentBountyWord) {
+      audio.speakWord(appState.currentBountyWord.en);
+    }
+    pulseSpeakButtons();
   }
 
   // ==================== 事件绑定 ====================
@@ -1001,24 +1413,34 @@ function bootApp() {
       engine?.skipDayToNight?.();
     });
 
-    els.btnSpeakWord?.addEventListener('click', () => {
-      audio.unlock?.();
-      if (engine?.speakCurrentWord) {
-        engine.speakCurrentWord();
-      } else if (appState.currentBountyWord) {
-        audio.speakWord(appState.currentBountyWord.en);
-      }
-      pulseSpeakButtons();
-    });
+    els.btnSpeakWord?.addEventListener('click', triggerSpeakBounty);
+    els.btnNightCrateSpeak?.addEventListener('click', triggerSpeakBounty);
 
     els.btnPadUpgrade?.addEventListener('click', () => {
       audio.unlock?.();
       engine?.upgradeActivePad?.();
     });
 
+    els.btnPadBranchA?.addEventListener('click', () => {
+      audio.unlock?.();
+      const branchId = appState.activeBranchIds?.[0];
+      engine?.upgradeActivePad?.(branchId);
+    });
+
+    els.btnPadBranchB?.addEventListener('click', () => {
+      audio.unlock?.();
+      const branchId = appState.activeBranchIds?.[1];
+      engine?.upgradeActivePad?.(branchId);
+    });
+
     els.btnPadRepair?.addEventListener('click', () => {
       audio.unlock?.();
       engine?.repairActivePad?.();
+    });
+
+    els.btnPadDemolish?.addEventListener('click', () => {
+      audio.unlock?.();
+      engine?.demolishActivePad?.();
     });
 
     els.btnToggleTouch?.addEventListener('click', () => {
@@ -1034,19 +1456,53 @@ function bootApp() {
     els.btnResultLobby?.addEventListener('click', returnToLobby);
     els.btnResultRetry?.addEventListener('click', enterPlayScreen);
 
-    // 补充键盘 F 键修复建筑 & Esc 关弹窗
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        if (!els.modalWrong?.classList.contains('hidden')) {
-          closeWrongModal();
+    // 键盘快捷键：三选一 1/2/3、4 建风车、Q 选分支B、F 修复、X 拆除、Esc 关错词弹窗
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.key === 'Escape') {
+          if (!els.modalWrong?.classList.contains('hidden')) {
+            closeWrongModal();
+          }
+          return;
         }
-        return;
-      }
-      if (!appState.inPlay) return;
-      if (e.code === 'KeyF' || (e.key && e.key.toLowerCase() === 'f')) {
-        engine?.repairActivePad?.();
-      }
-    });
+        if (!appState.inPlay) return;
+
+        // 肉鸽三选一弹窗打开时，优先捕获 1/2/3 秒选
+        if (els.modalPerk && !els.modalPerk.classList.contains('hidden')) {
+          const idx =
+            e.code === 'Digit1' || e.code === 'Numpad1' || e.key === '1'
+              ? 0
+              : e.code === 'Digit2' || e.code === 'Numpad2' || e.key === '2'
+                ? 1
+                : e.code === 'Digit3' || e.code === 'Numpad3' || e.key === '3'
+                  ? 2
+                  : -1;
+          if (idx >= 0 && appState.perkChoices[idx]) {
+            e.preventDefault();
+            e.stopPropagation();
+            audio.unlock?.();
+            choosePerk(appState.perkChoices[idx].id);
+          }
+          return;
+        }
+
+        const keyLower = (e.key || '').toLowerCase();
+        if (e.code === 'KeyF' || keyLower === 'f') {
+          engine?.repairActivePad?.();
+        } else if (e.code === 'KeyX' || keyLower === 'x') {
+          engine?.demolishActivePad?.();
+        } else if (e.code === 'KeyQ' || keyLower === 'q') {
+          const branchB = appState.activeBranchIds?.[1];
+          if (branchB) engine?.upgradeActivePad?.(branchB);
+        } else if (e.code === 'Digit4' || e.code === 'Numpad4' || keyLower === '4') {
+          if (appState.activePad && !appState.activePad.building) {
+            engine?.buildAtActivePad?.('windmill');
+          }
+        }
+      },
+      true
+    );
 
     window.addEventListener('resize', () => {
       if (appState.inPlay) {
@@ -1058,6 +1514,11 @@ function bootApp() {
     // 拖动左半屏动态摇杆时立即隐藏静态提示圈，松开恢复
     ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'].forEach((evtName) => {
       els.canvas?.addEventListener(evtName, () => {
+        if (appState.inPlay) syncJoystickThumb();
+      });
+    });
+    ['pointerup', 'pointercancel'].forEach((evtName) => {
+      window.addEventListener(evtName, () => {
         if (appState.inPlay) syncJoystickThumb();
       });
     });
@@ -1092,6 +1553,31 @@ function bootApp() {
     buildAt(type) {
       return engine?.buildAtActivePad?.(type);
     },
+    upgradePad(branchId) {
+      return engine?.upgradeActivePad?.(branchId);
+    },
+    demolishPad() {
+      return engine?.demolishActivePad?.();
+    },
+    selectMode(modeId) {
+      return selectMode(modeId);
+    },
+    selectWeapon(weaponId) {
+      return selectWeapon(weaponId);
+    },
+    triggerPerkChoice() {
+      if (typeof engine?.debugTriggerPerkChoice === 'function') {
+        return engine.debugTriggerPerkChoice();
+      }
+      if (typeof engine?.triggerPerkChoice === 'function') {
+        return engine.triggerPerkChoice();
+      }
+      handlePerkChoice({ choices: PERK_POOL.slice(0, 3), reason: 'debug' });
+      return true;
+    },
+    selectPerk(perkId) {
+      return choosePerk(perkId);
+    },
     setVirtualInput(patch) {
       return inputManager?.setVirtualState?.(patch);
     },
@@ -1101,10 +1587,13 @@ function bootApp() {
   };
 
   // 首屏初始化
+  renderModeSelector();
+  renderWeaponSelector();
   renderSubjectPacks();
   renderUnitSelector();
   renderDifficultySelector();
   renderBuildOptionsMarkup();
+  syncHeroLoadoutPreview();
   refreshLobbyStats();
   syncAudioButtons();
   bindEvents();

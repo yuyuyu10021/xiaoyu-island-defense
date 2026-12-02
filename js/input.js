@@ -1,11 +1,12 @@
 // 《小鱼岛守卫战 · Word Knight》双端输入层（纯 ESM，零依赖）
-// 支持：键盘 WASD/方向键 + J/Space/K/Shift/E/R/1-3 + 左半屏浮动虚拟摇杆 + 右侧触控按钮 + Playwright 虚拟注入
+// 支持：键盘 WASD/方向键 + J/Space/K/Shift/E/Q/X/R/1-4 + 左半屏浮动虚拟摇杆 + 右侧触控按钮 + Playwright 虚拟注入
 
 const JOYSTICK_MAX_RADIUS = 54;
 const JOYSTICK_DEADZONE = 8;
 const LEFT_HALF_RATIO = 0.55;
 
 function isTextInputActive() {
+  if (typeof document === 'undefined') return false;
   const el = document.activeElement;
   if (!el) return false;
   const tag = el.tagName;
@@ -33,6 +34,8 @@ export function createInputManager(canvasEl, controlButtons = {}) {
     rollPressed: false,
     buildPressed: false,
     speakPressed: false,
+    altUpgradePressed: false,
+    demolishPressed: false,
     quickBuildSlot: 0,
   };
 
@@ -163,6 +166,10 @@ export function createInputManager(canvasEl, controlButtons = {}) {
       edges.rollPressed = true;
     } else if (code === 'KeyE' || key === 'e') {
       edges.buildPressed = true;
+    } else if (code === 'KeyQ' || key === 'q') {
+      edges.altUpgradePressed = true;
+    } else if (code === 'KeyX' || key === 'x') {
+      edges.demolishPressed = true;
     } else if (code === 'KeyR' || key === 'r') {
       edges.speakPressed = true;
     } else if (code === 'Digit1' || code === 'Numpad1' || key === '1') {
@@ -171,6 +178,8 @@ export function createInputManager(canvasEl, controlButtons = {}) {
       edges.quickBuildSlot = 2;
     } else if (code === 'Digit3' || code === 'Numpad3' || key === '3') {
       edges.quickBuildSlot = 3;
+    } else if (code === 'Digit4' || code === 'Numpad4' || key === '4') {
+      edges.quickBuildSlot = 4;
     }
   }
 
@@ -190,31 +199,38 @@ export function createInputManager(canvasEl, controlButtons = {}) {
   }
 
   function onVisibilityChange() {
-    if (document.hidden) clearAllInputs();
+    if (typeof document !== 'undefined' && document.hidden) clearAllInputs();
   }
 
-  if (canvasEl) {
+  if (canvasEl && typeof canvasEl.addEventListener === 'function') {
     canvasEl.addEventListener('pointerdown', onCanvasPointerDown, { passive: false });
     cleanupCallbacks.push(() => canvasEl.removeEventListener('pointerdown', onCanvasPointerDown));
   }
 
-  window.addEventListener('pointermove', onWindowPointerMove, { passive: true });
-  window.addEventListener('pointerup', onWindowPointerEnd, { passive: true });
-  window.addEventListener('pointercancel', onWindowPointerEnd, { passive: true });
-  window.addEventListener('keydown', onKeyDown, { passive: false });
-  window.addEventListener('keyup', onKeyUp, { passive: true });
-  window.addEventListener('blur', clearAllInputs);
-  document.addEventListener('visibilitychange', onVisibilityChange);
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('pointermove', onWindowPointerMove, { passive: true });
+    window.addEventListener('pointerup', onWindowPointerEnd, { passive: true });
+    window.addEventListener('pointercancel', onWindowPointerEnd, { passive: true });
+    window.addEventListener('keydown', onKeyDown, { passive: false });
+    window.addEventListener('keyup', onKeyUp, { passive: true });
+    window.addEventListener('blur', clearAllInputs);
 
-  cleanupCallbacks.push(() => {
-    window.removeEventListener('pointermove', onWindowPointerMove);
-    window.removeEventListener('pointerup', onWindowPointerEnd);
-    window.removeEventListener('pointercancel', onWindowPointerEnd);
-    window.removeEventListener('keydown', onKeyDown);
-    window.removeEventListener('keyup', onKeyUp);
-    window.removeEventListener('blur', clearAllInputs);
-    document.removeEventListener('visibilitychange', onVisibilityChange);
-  });
+    cleanupCallbacks.push(() => {
+      window.removeEventListener('pointermove', onWindowPointerMove);
+      window.removeEventListener('pointerup', onWindowPointerEnd);
+      window.removeEventListener('pointercancel', onWindowPointerEnd);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', clearAllInputs);
+    });
+  }
+
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    cleanupCallbacks.push(() => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    });
+  }
 
   function bindHoldButton(el, actionKey) {
     if (!el || typeof el.addEventListener !== 'function') return;
@@ -292,9 +308,12 @@ export function createInputManager(canvasEl, controlButtons = {}) {
     if (rollEl) bindEdgeButton(rollEl, () => { edges.rollPressed = true; });
     if (buildEl) bindEdgeButton(buildEl, () => { edges.buildPressed = true; });
     if (speakEl) bindEdgeButton(speakEl, () => { edges.speakPressed = true; });
+    if (map.altUpgrade) bindEdgeButton(map.altUpgrade, () => { edges.altUpgradePressed = true; });
+    if (map.demolish) bindEdgeButton(map.demolish, () => { edges.demolishPressed = true; });
     if (map.slot1) bindEdgeButton(map.slot1, () => { edges.quickBuildSlot = 1; });
     if (map.slot2) bindEdgeButton(map.slot2, () => { edges.quickBuildSlot = 2; });
     if (map.slot3) bindEdgeButton(map.slot3, () => { edges.quickBuildSlot = 3; });
+    if (map.slot4) bindEdgeButton(map.slot4, () => { edges.quickBuildSlot = 4; });
   }
 
   bindControls(controlButtons);
@@ -323,7 +342,14 @@ export function createInputManager(canvasEl, controlButtons = {}) {
     if (patch.rollPressed) edges.rollPressed = true;
     if (patch.buildPressed) edges.buildPressed = true;
     if (patch.speakPressed) edges.speakPressed = true;
-    if (patch.quickBuildSlot === 1 || patch.quickBuildSlot === 2 || patch.quickBuildSlot === 3) {
+    if (patch.altUpgradePressed) edges.altUpgradePressed = true;
+    if (patch.demolishPressed) edges.demolishPressed = true;
+    if (
+      patch.quickBuildSlot === 1 ||
+      patch.quickBuildSlot === 2 ||
+      patch.quickBuildSlot === 3 ||
+      patch.quickBuildSlot === 4
+    ) {
       edges.quickBuildSlot = patch.quickBuildSlot;
     }
   }
@@ -360,6 +386,8 @@ export function createInputManager(canvasEl, controlButtons = {}) {
       rollPressed: edges.rollPressed,
       buildPressed: edges.buildPressed,
       speakPressed: edges.speakPressed,
+      altUpgradePressed: edges.altUpgradePressed,
+      demolishPressed: edges.demolishPressed,
       quickBuildSlot: edges.quickBuildSlot,
     };
 
@@ -367,6 +395,8 @@ export function createInputManager(canvasEl, controlButtons = {}) {
       edges.rollPressed = false;
       edges.buildPressed = false;
       edges.speakPressed = false;
+      edges.altUpgradePressed = false;
+      edges.demolishPressed = false;
       edges.quickBuildSlot = 0;
     }
 

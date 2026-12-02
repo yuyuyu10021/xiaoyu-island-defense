@@ -114,6 +114,99 @@ export const WORLD_CONFIG = {
   dayTargetCount: 3,
 };
 
+export const GAME_MODES = [
+  {
+    id: 'classic',
+    name: '经典守岛',
+    badge: '3天3夜',
+    icon: '🏝️',
+    desc: '白天找词建风车炮塔，夜晚守潮斩大魔王',
+    accent: '#38BDF8',
+  },
+  {
+    id: 'endless',
+    name: '无尽割草',
+    badge: '冲波数榜',
+    icon: '♾️',
+    desc: '怪潮无限递增 + 词条无限叠满，越打越爽',
+    accent: '#F97316',
+  },
+  {
+    id: 'blitz',
+    name: '极速突袭',
+    badge: '2分钟爽刷',
+    icon: '⚡',
+    desc: '120秒高密度单词怪潮 + 狂热连击冲高分',
+    accent: '#84CC16',
+  },
+];
+
+export const HERO_WEAPONS = [
+  {
+    id: 'blaster',
+    name: '彩墨连发枪',
+    icon: '🔫',
+    tag: '高射速均衡',
+    desc: '高频发射彩墨弹，最易成型多叉弹幕流',
+    fireInterval: 0.2,
+    dmg: 18,
+    speed: 690,
+    range: 320,
+    color: '#00D2FF',
+  },
+  {
+    id: 'boomerang',
+    name: '回旋彩墨镖',
+    icon: '🌀',
+    tag: '往返穿透',
+    desc: '投掷大型回旋镖，去程回程双段穿透整排敌怪',
+    fireInterval: 0.42,
+    dmg: 26,
+    speed: 560,
+    range: 360,
+    color: '#F97316',
+  },
+  {
+    id: 'lightning',
+    name: '连锁闪电笔',
+    icon: '⚡',
+    tag: '3链传导',
+    desc: '瞬发青蓝闪电链自动跳弹 3 怪，遇冰怪触发超导爆破',
+    fireInterval: 0.34,
+    dmg: 22,
+    speed: 999,
+    range: 340,
+    color: '#FACC15',
+  },
+  {
+    id: 'frost_wand',
+    name: '寒冰星辰杖',
+    icon: '❄️',
+    tag: '范围减速',
+    desc: '发射冰霜法球大范围溅射减速，完美衔接碎冰爆破',
+    fireInterval: 0.36,
+    dmg: 20,
+    speed: 580,
+    range: 330,
+    color: '#38BDF8',
+  },
+];
+
+export const PERK_POOL = [
+  { id: 'multishot', name: '三叉齐射', icon: '🔱', category: '弹幕', maxStack: 3, color: '#0284C7', desc: '每次攻击额外射出 +2 发扇形弹道/回旋镖' },
+  { id: 'homing', name: '彩虹追踪弹', icon: '🌈', category: '弹幕', maxStack: 2, color: '#EC4899', desc: '飞行弹幕自动弯道追踪附近敌怪，不放跑一只' },
+  { id: 'chain_bolt', name: '闪电链附魔', icon: '⚡', category: '元素', maxStack: 3, color: '#EAB308', desc: '所有攻击命中后跳弹传导 2 名周围敌人' },
+  { id: 'fish_drone', name: '小鱼无人机', icon: '🐠', category: '召唤', maxStack: 3, color: '#F97316', desc: '召唤 1 只绕身护卫小橙鱼自动开火索敌' },
+  { id: 'shatter', name: '碎冰爆破', icon: '🧊', category: '元素', maxStack: 2, color: '#38BDF8', desc: '击中减速敌人触发冰晶碎裂，造成 60% 范围溅射' },
+  { id: 'rapid_fire', name: '狂热连射', icon: '🔥', category: '攻速', maxStack: 3, color: '#EF4444', desc: '攻击速度 +25%、移动速度 +10%' },
+  { id: 'thorn_wall', name: '荆棘护甲墙', icon: '🌵', category: '塔防', maxStack: 2, color: '#84CC16', desc: '所有城墙与基地反伤靠近攻击的怪物，且耐久 +25%' },
+  { id: 'tower_overclock', name: '炮塔超频', icon: '⚙️', category: '塔防', maxStack: 3, color: '#6366F1', desc: '全部防御塔射速 +28%、射程 +18%、风车增产' },
+  { id: 'word_crit', name: '学霸暴击', icon: '🎓', category: '词学', maxStack: 3, color: '#8B5CF6', desc: '暴击率 +20%，找对单词资源与积分掉落 +30%' },
+  { id: 'dash_nova', name: '翻滚新星', icon: '💫', category: '身法', maxStack: 2, color: '#06B6D4', desc: '翻滚冲刺起点与终点各爆出彩墨冲击波震伤敌怪' },
+  { id: 'giant_magnet', name: '全域磁吸', icon: '🧲', category: '收集', maxStack: 2, color: '#F59E0B', desc: '全岛木晶自动超远磁吸，拾取同时回复 2 点体力' },
+  { id: 'vamp_combo', name: '战意续航', icon: '💖', category: '续航', maxStack: 2, color: '#F43F5E', desc: '每找对 1 个单词或连击消灭 6 怪回复主角 8 HP 与基地 15 HP' },
+];
+
 export const BUILDINGS = {
   wall: {
     id: 'wall',
@@ -140,6 +233,10 @@ export const BUILDINGS = {
       { lv: 2, wood: 18, crystal: 14, hp: 250, range: 380, dmg: 34, rate: 0.48, slow: 0, splash: 0 },
       { lv: 3, wood: 26, crystal: 22, hp: 360, range: 430, dmg: 50, rate: 0.34, slow: 0, splash: 28 },
     ],
+    branches: {
+      spread: { id: 'spread', name: '三联散射炮', icon: '🎆', desc: '一次连射 3 发扇形彩墨弹清群怪' },
+      sniper: { id: 'sniper', name: '穿透激光炮', icon: '⚡', desc: '超高伤直线激光贯通整排怪物与 Boss' },
+    },
   },
   frost: {
     id: 'frost',
@@ -152,6 +249,23 @@ export const BUILDINGS = {
       { lv: 1, wood: 10, crystal: 12, hp: 170, range: 280, dmg: 14, rate: 1.05, slow: 0.45, splash: 75 },
       { lv: 2, wood: 16, crystal: 18, hp: 260, range: 320, dmg: 22, rate: 0.85, slow: 0.55, splash: 95 },
       { lv: 3, wood: 24, crystal: 28, hp: 380, range: 370, dmg: 32, rate: 0.68, slow: 0.65, splash: 120 },
+    ],
+    branches: {
+      nova: { id: 'nova', name: '极寒新星塔', icon: '❄️', desc: '超大冰环强力减速并概率冰冻定身敌怪' },
+      storm: { id: 'storm', name: '冰雷连锁塔', icon: '🌩️', desc: '冰霜溅射同时跳弹 3 链高压闪电' },
+    },
+  },
+  windmill: {
+    id: 'windmill',
+    name: '阳光风车',
+    icon: '🎡',
+    shortDesc: '每 10 秒与每夜自动生产木晶（夜晚易被偷袭）',
+    accent: '#84CC16',
+    radius: 34,
+    levels: [
+      { lv: 1, wood: 12, crystal: 6, hp: 140, range: 0, dmg: 0, rate: 10, slow: 0, splash: 0, incomeWood: 8, incomeCrystal: 6 },
+      { lv: 2, wood: 18, crystal: 12, hp: 210, range: 0, dmg: 0, rate: 9, slow: 0, splash: 0, incomeWood: 14, incomeCrystal: 10 },
+      { lv: 3, wood: 26, crystal: 18, hp: 300, range: 0, dmg: 0, rate: 8, slow: 0, splash: 0, incomeWood: 22, incomeCrystal: 16 },
     ],
   },
 };
