@@ -916,6 +916,114 @@ export const audio = {
         gain.connect(dest);
         osc.start(now);
         osc.stop(now + 0.26);
+        return;
+      }
+
+      if (kind === 'shotgun') {
+        // 泡泡霰弹清脆多泡爆音
+        [240, 380, 560].forEach((freq, idx) => {
+          const osc = c.createOscillator();
+          const gain = c.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + idx * 0.014);
+          osc.frequency.exponentialRampToValueAtTime(freq * 1.9, now + idx * 0.014 + 0.075);
+          gain.gain.setValueAtTime(0.0001, now + idx * 0.014);
+          gain.gain.linearRampToValueAtTime(0.14, now + idx * 0.014 + 0.01);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.014 + 0.085);
+          osc.connect(gain);
+          gain.connect(dest);
+          osc.start(now + idx * 0.014);
+          osc.stop(now + idx * 0.014 + 0.095);
+        });
+        return;
+      }
+
+      if (kind === 'bow') {
+        // 星光弓弦轻弹咻
+        const osc = c.createOscillator();
+        const gain = c.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(680, now);
+        osc.frequency.exponentialRampToValueAtTime(1240, now + 0.055);
+        osc.frequency.exponentialRampToValueAtTime(420, now + 0.13);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(0.17, now + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+        osc.connect(gain);
+        gain.connect(dest);
+        osc.start(now);
+        osc.stop(now + 0.15);
+        return;
+      }
+
+      if (kind === 'flame') {
+        // 烈焰炮暖爆呼响
+        const noise = c.createBufferSource();
+        noise.buffer = ensureNoiseBuffer(c);
+        const lp = c.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(620, now);
+        lp.frequency.exponentialRampToValueAtTime(180, now + 0.18);
+        const gain = c.createGain();
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(0.22, now + 0.018);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
+        noise.connect(lp);
+        lp.connect(gain);
+        gain.connect(dest);
+        noise.start(now);
+        noise.stop(now + 0.2);
+        return;
+      }
+
+      if (kind === 'prism') {
+        // 彩虹棱镜折射清音
+        [1046.5, 1318.51, 1567.98].forEach((freq, idx) => {
+          playPianoTone(c, freq, now + idx * 0.016, 0.14, 0.1);
+        });
+        return;
+      }
+
+      if (kind === 'mortar_launch') {
+        // 礼花迫击炮抛射咚咻
+        const osc = c.createOscillator();
+        const gain = c.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(190, now);
+        osc.frequency.exponentialRampToValueAtTime(480, now + 0.14);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(0.19, now + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
+        osc.connect(gain);
+        gain.connect(dest);
+        osc.start(now);
+        osc.stop(now + 0.16);
+        return;
+      }
+
+      if (kind === 'mortar_boom') {
+        // 礼花彩墨落地脆爆
+        const osc = c.createOscillator();
+        const gain = c.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(220, now);
+        osc.frequency.exponentialRampToValueAtTime(58, now + 0.22);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(0.22, now + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+        osc.connect(gain);
+        gain.connect(dest);
+        osc.start(now);
+        osc.stop(now + 0.25);
+        playPianoTone(c, 880, now + 0.02, 0.16, 0.09);
+        return;
+      }
+
+      if (kind === 'tactic_skill') {
+        // 干员战术技觉醒和弦
+        [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98].forEach((freq, idx) => {
+          playPianoTone(c, freq, now + idx * 0.036, 0.38, 0.15);
+        });
       }
     } catch {
       // 静默忽略

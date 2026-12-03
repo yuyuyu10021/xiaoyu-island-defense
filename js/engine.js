@@ -1,12 +1,16 @@
-// 《小鱼岛守卫战 · Word Knight》v3.0 俯视角动作塔防引擎（纯 ESM）
+// 《小鱼岛守卫战 · Word Knight》v4.0 俯视角动作塔防引擎（纯 ESM）
 // 涵盖：
-// - 60 FPS 极速渲染管线：2400×1600 离屏地形烘焙 + 128×128 预烘焙暖金光晕 + 零滤镜叠加 + 智能 DPR 封顶 + 视口外裁剪
-// - 4 把武器真图精灵 + 独立弹道特效 + 弹药匣换弹与找词秒满弹正反馈
-// - 防御塔词能条 + 词盾护法/拆塔爆破球反挂机敌怪 + 20 张肉鸽词条 + 活水词库单元扩容
+// - 真·八方向空手角色动画 + 精确手持武器 Z-Order 锚点 + 4 位守岛干员被动与战术技 [C]
+// - 分离式 360° 可动炮塔（底座 + 旋转炮头/风车帆/悬浮冰晶核）+ 第 5 建筑「彩墨迫击炮」
+// - 3 套高颜值绘本海岛场景主题（珊瑚阳光港湾 / 樱花枫林岛 / 星辉古堡广场）
+// - 8 把差异化手绘武器 + 5 种出题样式（混合进阶/看中找英/看英找中/盲听/音节拼读）+ 双教材 16 册活水词库
 
 import {
   WORLD_CONFIG,
   DIFFICULTIES,
+  ARENA_THEMES,
+  HERO_ROSTER,
+  QUESTION_STYLES,
   HERO_WEAPONS,
   PERK_POOL,
   BUILDINGS,
@@ -15,21 +19,44 @@ import {
 } from '../data/catalog.js';
 
 const FALLBACK_WORDS = [
-  { id: 'fb-ruler', en: 'ruler', zh: '尺子', tricky: 'u', unitId: 'g3s1-u1' },
-  { id: 'fb-pencil', en: 'pencil', zh: '铅笔', tricky: 'ci', unitId: 'g3s1-u1' },
-  { id: 'fb-eraser', en: 'eraser', zh: '橡皮', tricky: 'ra', unitId: 'g3s1-u1' },
-  { id: 'fb-crayon', en: 'crayon', zh: '蜡笔', tricky: 'ay', unitId: 'g3s1-u1' },
-  { id: 'fb-apple', en: 'apple', zh: '苹果', tricky: 'pp', unitId: 'g3s2-u5' },
-  { id: 'fb-banana', en: 'banana', zh: '香蕉', tricky: 'na', unitId: 'g3s2-u5' },
-  { id: 'fb-tiger', en: 'tiger', zh: '老虎', tricky: 'i', unitId: 'g3s1-u4' },
-  { id: 'fb-rabbit', en: 'rabbit', zh: '兔子', tricky: 'bb', unitId: 'g3s1-u4' },
-  { id: 'fb-water', en: 'water', zh: '水', tricky: 'wa', unitId: 'g3s1-u5' },
-  { id: 'fb-school', en: 'school', zh: '学校', tricky: 'ch', unitId: 'g3s1-u1' },
+  { id: 'fb-ruler', en: 'ruler', zh: '尺子', tricky: 'u', syllables: ['ru', 'ler'], unitId: 'g3s1-u1' },
+  { id: 'fb-pencil', en: 'pencil', zh: '铅笔', tricky: 'ci', syllables: ['pen', 'cil'], unitId: 'g3s1-u1' },
+  { id: 'fb-eraser', en: 'eraser', zh: '橡皮', tricky: 'ra', syllables: ['e', 'ra', 'ser'], unitId: 'g3s1-u1' },
+  { id: 'fb-crayon', en: 'crayon', zh: '蜡笔', tricky: 'ay', syllables: ['cray', 'on'], unitId: 'g3s1-u1' },
+  { id: 'fb-apple', en: 'apple', zh: '苹果', tricky: 'pp', syllables: ['ap', 'ple'], unitId: 'g3s2-u5' },
+  { id: 'fb-banana', en: 'banana', zh: '香蕉', tricky: 'na', syllables: ['ba', 'na', 'na'], unitId: 'g3s2-u5' },
+  { id: 'fb-tiger', en: 'tiger', zh: '老虎', tricky: 'i', syllables: ['ti', 'ger'], unitId: 'g3s1-u4' },
+  { id: 'fb-rabbit', en: 'rabbit', zh: '兔子', tricky: 'bb', syllables: ['rab', 'bit'], unitId: 'g3s1-u4' },
+  { id: 'fb-water', en: 'water', zh: '水', tricky: 'wa', syllables: ['wa', 'ter'], unitId: 'g3s1-u5' },
+  { id: 'fb-school', en: 'school', zh: '学校', tricky: 'ch', syllables: ['sch', 'ool'], unitId: 'g3s1-u1' },
 ];
 
 const INK_PALETTE = ['#38BDF8', '#F97316', '#84CC16', '#A78BFA', '#FB7185', '#FACC15'];
 const WEAPON_MAP = new Map(HERO_WEAPONS.map((w) => [w.id, w]));
 const PERK_MAP = new Map(PERK_POOL.map((p) => [p.id, p]));
+const THEME_MAP = new Map(ARENA_THEMES.map((t) => [t.id, t]));
+const HERO_MAP = new Map(HERO_ROSTER.map((h) => [h.id, h]));
+const QUESTION_STYLE_MAP = new Map(QUESTION_STYLES.map((q) => [q.id, q]));
+
+function get8DirIndex(angle) {
+  let a = angle % (Math.PI * 2);
+  if (a < 0) a += Math.PI * 2;
+  const slice = Math.PI / 4;
+  return Math.floor((a + slice * 0.5) / slice) % 8; // 0=E, 1=SE, 2=S, 3=SW, 4=W, 5=NW, 6=N, 7=NE
+}
+
+function shortestAngleDiff(from, to) {
+  let diff = (to - from) % (Math.PI * 2);
+  if (diff > Math.PI) diff -= Math.PI * 2;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+}
+
+function shortZhText(zh, maxLen = 10) {
+  const clean = String(zh || '').split(/[；;，,]/)[0].trim();
+  if (clean.length <= maxLen) return clean;
+  return clean.slice(0, maxLen) + '…';
+}
 
 function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
@@ -103,10 +130,13 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
 
   let terrainCanvas = null;
   let terrainReady = false;
+  let bakedThemeId = '';
   let warmGlowCanvas = null;
+  let currentThemeId = 'coral';
 
   // ---------- 1. 资源预加载与容错 ----------
   const assets = {
+    heroes: {},
     heroRun: [],
     heroAction: [],
     heroPortrait: null,
@@ -115,10 +145,12 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     imp: [],
     boss: [],
     props: [],
+    scenicProps: [],
     buildings: [],
     buildingsLv3: [],
-    grassTile: null,
-    grassPattern: null,
+    turrets: {},
+    themeTiles: {},
+    themePatterns: {},
   };
   let totalAssetCount = 0;
   let loadedAssetCount = 0;
@@ -141,26 +173,64 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     return img;
   }
 
+  for (const hCfg of HERO_ROSTER) {
+    const dirs = hCfg.dirMode === 'dir5' ? ['s', 'se', 'e', 'ne', 'n'] : ['s', 'e', 'n'];
+    const dirFrames = {};
+    for (const d of dirs) {
+      dirFrames[d] = [1, 2, 3, 4].map((idx) => loadImage(`${hCfg.spriteDir}/${d}-${idx}.png`));
+    }
+    assets.heroes[hCfg.id] = {
+      portrait: loadImage(hCfg.portrait),
+      dirs: dirFrames,
+    };
+  }
+
   for (let i = 1; i <= 4; i++) {
     assets.heroRun.push(loadImage(`assets/sprites/hero/run-${i}.png`));
     assets.heroAction.push(loadImage(`assets/sprites/hero/action-${i}.png`));
-    assets.weapons.push(loadImage(HERO_WEAPONS[i - 1]?.sprite || `assets/sprites/weapons/wpn-${i}.png`));
     assets.slime.push(loadImage(`assets/sprites/enemies/slime-${i}.png`));
     assets.imp.push(loadImage(`assets/sprites/enemies/imp-${i}.png`));
     assets.boss.push(loadImage(`assets/sprites/enemies/boss-${i}.png`));
     assets.props.push(loadImage(`assets/sprites/props/props-${i}.png`));
+    assets.scenicProps.push(loadImage(`assets/sprites/props/scenic-${i}.png`));
     assets.buildings.push(loadImage(`assets/sprites/buildings/bld-${i}.png`));
     assets.buildingsLv3.push(loadImage(`assets/sprites/buildings/bld-lv3-${i}.png`));
   }
+  for (let i = 0; i < HERO_WEAPONS.length; i++) {
+    assets.weapons.push(loadImage(HERO_WEAPONS[i].sprite || `assets/sprites/weapons/wpn-${i + 1}.png`));
+  }
+
+  const turretSpriteFiles = {
+    baseTurretLv1: 'base-turret-lv1.png',
+    baseTurretLv3: 'base-turret-lv3.png',
+    baseFrost: 'base-frost.png',
+    baseWindmill: 'base-windmill.png',
+    baseMortar: 'base-mortar.png',
+    headTurretLv1: 'head-turret-lv1.png',
+    headTurretSpread: 'head-turret-spread.png',
+    headTurretSniper: 'head-turret-sniper.png',
+    headMortar: 'head-mortar.png',
+    windmillSails: 'windmill-sails.png',
+    frostCoreLv1: 'frost-core-lv1.png',
+    frostCoreLv3: 'frost-core-lv3.png',
+  };
+  for (const [k, fname] of Object.entries(turretSpriteFiles)) {
+    assets.turrets[k] = loadImage(`assets/sprites/turrets/${fname}`);
+  }
+
   assets.heroPortrait = loadImage('assets/sprites/hero/portrait.png');
-  assets.grassTile = loadImage('assets/bg/island-grass-tile.jpg', (img) => {
-    try {
-      assets.grassPattern = ctx?.createPattern?.(img, 'repeat') || null;
-    } catch {
-      assets.grassPattern = null;
-    }
-    bakeIslandTerrain();
-  });
+  for (const theme of ARENA_THEMES) {
+    assets.themeTiles[theme.id] = loadImage(theme.bgTile, (img) => {
+      try {
+        assets.themePatterns[theme.id] = ctx?.createPattern?.(img, 'repeat') || null;
+      } catch {
+        assets.themePatterns[theme.id] = null;
+      }
+      if (currentThemeId === theme.id) {
+        bakeIslandTerrain(currentThemeId);
+      }
+    });
+  }
 
   // ---------- 2. 视口 Resize 与 1:1 相机 ----------
   let viewW = 0;
@@ -241,8 +311,8 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       });
     }
 
-    for (let i = 0; i < 22; i++) {
-      const angle = (i / 22) * Math.PI * 2 + 0.15;
+    for (let i = 0; i < 24; i++) {
+      const angle = (i / 24) * Math.PI * 2 + 0.15;
       const rx = 740 + (i % 3) * 140;
       const ry = 520 + (i % 2) * 90;
       const px = clamp(WORLD_CONFIG.baseX + Math.cos(angle) * rx, margin + 20, w - margin - 20);
@@ -250,13 +320,18 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       decorProps.push({
         x: px,
         y: py,
-        spriteIdx: i % 2 === 0 ? 0 : 2,
-        scale: 0.9 + (i % 3) * 0.12,
+        slotIdx: i % 3,
+        scale: 0.92 + (i % 3) * 0.12,
       });
     }
   })();
 
-  function bakeIslandTerrain() {
+  function getActiveTheme() {
+    return THEME_MAP.get(currentThemeId) || ARENA_THEMES[0];
+  }
+
+  function bakeIslandTerrain(themeId = currentThemeId) {
+    const theme = THEME_MAP.get(themeId) || ARENA_THEMES[0];
     const w = WORLD_CONFIG.width;
     const h = WORLD_CONFIG.height;
     const m = WORLD_CONFIG.coastMargin;
@@ -279,38 +354,37 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       return (tSeed - 1) / 2147483646;
     };
 
-    // 1. 晴空海面柔和渐层 + 靠近沙滩青绿浅水过渡带
+    // 1. 主题晴空海面渐层 + 青绿/粉蓝浅水过渡带
     const seaGrad = tctx.createLinearGradient?.(0, 0, 0, h);
     if (seaGrad) {
-      seaGrad.addColorStop(0, '#38BDF8');
-      seaGrad.addColorStop(0.5, '#0EA5E9');
-      seaGrad.addColorStop(1, '#0369A1');
+      seaGrad.addColorStop(0, theme.seaTop);
+      seaGrad.addColorStop(0.5, theme.seaMid);
+      seaGrad.addColorStop(1, theme.seaDeep);
       tctx.fillStyle = seaGrad;
     } else {
-      tctx.fillStyle = '#0EA5E9';
+      tctx.fillStyle = theme.seaMid;
     }
     tctx.fillRect(0, 0, w, h);
 
-    // 浅水青绿潟湖过渡带（外环 + 内环）
     drawRoundedRectPath(tctx, m - 52, m - 52, w - (m - 52) * 2, h - (m - 52) * 2, 224);
-    tctx.fillStyle = 'rgba(45, 212, 191, 0.34)';
+    tctx.fillStyle = theme.lagoonOuter;
     tctx.fill();
 
     drawRoundedRectPath(tctx, m - 28, m - 28, w - (m - 28) * 2, h - (m - 28) * 2, 204);
-    tctx.fillStyle = 'rgba(103, 232, 249, 0.44)';
+    tctx.fillStyle = theme.lagoonInner;
     tctx.fill();
 
-    // 2. 海岸浅白浪花底边
+    // 2. 海岸浪花底边
     drawRoundedRectPath(tctx, m - 14, m - 14, w - (m - 14) * 2, h - (m - 14) * 2, 190);
-    tctx.fillStyle = 'rgba(240, 249, 255, 0.84)';
+    tctx.fillStyle = theme.foamColor;
     tctx.fill();
 
-    // 3. 金色沙滩 + 贝壳/礁石/海星点缀
+    // 3. 主题沙滩 + 贝壳/礁石/海星点缀
     drawRoundedRectPath(tctx, m, m, w - m * 2, h - m * 2, 175);
-    tctx.fillStyle = '#FDE68A';
+    tctx.fillStyle = theme.beachColor;
     tctx.fill();
     tctx.lineWidth = 4;
-    tctx.strokeStyle = '#F59E0B';
+    tctx.strokeStyle = theme.beachBorder;
     tctx.stroke();
 
     const gm = m + 42;
@@ -339,7 +413,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       tctx.translate(sp.x, sp.y);
       tctx.rotate(sp.angle);
       if (sp.kind === 0 || sp.kind === 1) {
-        // 小扇贝壳
         tctx.fillStyle = sp.kind === 0 ? '#FFF1F2' : '#FCE7F3';
         tctx.strokeStyle = '#94A3B8';
         tctx.lineWidth = 1.6;
@@ -350,7 +423,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         tctx.fill();
         tctx.stroke();
       } else if (sp.kind === 2) {
-        // 海星
         tctx.fillStyle = '#FB7185';
         tctx.strokeStyle = '#9F1239';
         tctx.lineWidth = 1.5;
@@ -365,7 +437,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         tctx.fill();
         tctx.stroke();
       } else {
-        // 圆润小礁石/鹅卵石
         tctx.fillStyle = sp.kind === 3 ? '#CBD5E1' : '#94A3B8';
         tctx.strokeStyle = '#475569';
         tctx.lineWidth = 1.8;
@@ -381,17 +452,18 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       tctx.restore();
     }
 
-    // 4. 内圈绿草地（tile 贴图或格纹草地兜底）
+    // 4. 主题无缝手绘草坪/石砖地面
     tctx.save();
     drawRoundedRectPath(tctx, gm, gm, w - gm * 2, h - gm * 2, 145);
     tctx.clip();
-    if (assets.grassPattern) {
-      tctx.fillStyle = assets.grassPattern;
+    const pattern = assets.themePatterns[theme.id];
+    if (pattern) {
+      tctx.fillStyle = pattern;
       tctx.fillRect(gm, gm, w - gm * 2, h - gm * 2);
     } else {
-      tctx.fillStyle = '#7ED957';
+      tctx.fillStyle = theme.fallbackBg;
       tctx.fillRect(gm, gm, w - gm * 2, h - gm * 2);
-      tctx.fillStyle = 'rgba(132, 204, 22, 0.32)';
+      tctx.fillStyle = theme.fallbackAlt;
       for (let gx = gm; gx < w - gm; gx += 120) {
         for (let gy = gm; gy < h - gm; gy += 120) {
           if (((gx + gy) / 120) % 2 === 0) {
@@ -403,13 +475,13 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     tctx.restore();
 
     drawRoundedRectPath(tctx, gm, gm, w - gm * 2, h - gm * 2, 145);
-    tctx.lineWidth = 3;
-    tctx.strokeStyle = '#65A30D';
+    tctx.lineWidth = 3.5;
+    tctx.strokeStyle = theme.grassBorder;
     tctx.stroke();
 
-    // 5. 95 朵小花静态烘焙
+    // 5. 小花静态烘焙
     for (const fl of decorFlowers) {
-      tctx.fillStyle = fl.color;
+      tctx.fillStyle = theme.id === 'sakura' && fl.kind === 0 ? '#F9A8D4' : fl.color;
       tctx.beginPath();
       tctx.arc(fl.x, fl.y, fl.size, 0, Math.PI * 2);
       tctx.fill();
@@ -419,8 +491,8 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       tctx.fill();
     }
 
-    // 6. 8 条放射小路彻底重做：错落圆润暖色鹅卵石步砖 + 深墨细边高光 + 路旁嫩绿小草丛
-    const stonePalette = ['#FEF3C7', '#FDE68A', '#FED7AA', '#F5F5F4'];
+    // 6. 8 条放射鹅卵石小路
+    const stonePalette = theme.pathStones || ['#FEF3C7', '#FDE68A', '#FED7AA', '#F5E6CA'];
     for (const pad of BUILD_PADS) {
       const dx = pad.x - WORLD_CONFIG.baseX;
       const dy = pad.y - WORLD_CONFIG.baseY;
@@ -431,9 +503,8 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       const py = ux;
       const pathAngle = Math.atan2(dy, dx);
 
-      // 柔和浅砂底迹
       tctx.save();
-      tctx.strokeStyle = 'rgba(254, 243, 199, 0.38)';
+      tctx.strokeStyle = theme.pathTint || 'rgba(253, 230, 138, 0.4)';
       tctx.lineWidth = 36;
       tctx.lineCap = 'round';
       tctx.beginPath();
@@ -457,28 +528,26 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         tctx.translate(sx, sy);
         tctx.rotate(rot);
         tctx.fillStyle = stonePalette[(stepIdx + Math.floor(tRand() * 2)) % stonePalette.length];
-        tctx.strokeStyle = '#475569';
+        tctx.strokeStyle = '#57534E';
         tctx.lineWidth = 2;
         tctx.beginPath();
         tctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
         tctx.fill();
         tctx.stroke();
 
-        // 鹅卵石左上角高光
-        tctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+        tctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
         tctx.beginPath();
         tctx.ellipse(-rx * 0.26, -ry * 0.28, rx * 0.38, ry * 0.24, 0, 0, Math.PI * 2);
         tctx.fill();
         tctx.restore();
 
-        // 路旁隔步点缀嫩绿小草丛
         if (stepIdx % 2 === 1) {
           const side = stepIdx % 4 === 1 ? 1 : -1;
           const gx = cx + px * side * (24 + tRand() * 6);
           const gy = cy + py * side * (24 + tRand() * 6);
           tctx.save();
           tctx.translate(gx, gy);
-          tctx.fillStyle = '#4ADE80';
+          tctx.fillStyle = theme.id === 'sakura' ? '#86EFAC' : '#4ADE80';
           tctx.strokeStyle = '#166534';
           tctx.lineWidth = 1.6;
           for (let b = -1; b <= 1; b++) {
@@ -493,74 +562,70 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       }
     }
 
-    // 7. 中央基地广场重做：蓝白海洋罗盘纹石砖圆台 + 4 盏对称暖色小灯柱
+    // 7. 中央基地广场重做：暖蜂蜜木石 / 粉樱和风 / 星辉符文圆台（彻底消除冷惨白罗盘！）
     const bx = WORLD_CONFIG.baseX;
     const by = WORLD_CONFIG.baseY;
     tctx.save();
-    // 外圈石砌圆台底座
     tctx.beginPath();
-    tctx.arc(bx, by, 168, 0, Math.PI * 2);
-    tctx.fillStyle = '#E2E8F0';
+    tctx.arc(bx, by, 170, 0, Math.PI * 2);
+    tctx.fillStyle = theme.plazaOuter;
     tctx.fill();
     tctx.lineWidth = 5;
-    tctx.strokeStyle = '#334155';
+    tctx.strokeStyle = theme.plazaBorder;
     tctx.stroke();
 
-    // 外环 16 块石砖拼缝
     tctx.beginPath();
     tctx.arc(bx, by, 146, 0, Math.PI * 2);
-    tctx.fillStyle = '#F8FAFC';
+    tctx.fillStyle = theme.plazaInner;
     tctx.fill();
     tctx.lineWidth = 2.5;
-    tctx.strokeStyle = '#94A3B8';
+    tctx.strokeStyle = theme.plazaBorder;
     tctx.stroke();
 
-    tctx.strokeStyle = '#CBD5E1';
+    tctx.strokeStyle = 'rgba(120, 80, 40, 0.22)';
     tctx.lineWidth = 2;
     for (let i = 0; i < 16; i++) {
       const a = (i / 16) * Math.PI * 2;
       tctx.beginPath();
       tctx.moveTo(bx + Math.cos(a) * 146, by + Math.sin(a) * 146);
-      tctx.lineTo(bx + Math.cos(a) * 168, by + Math.sin(a) * 168);
+      tctx.lineTo(bx + Math.cos(a) * 170, by + Math.sin(a) * 170);
       tctx.stroke();
     }
 
-    // 蓝白海洋罗盘纹圆盘
     tctx.beginPath();
-    tctx.arc(bx, by, 134, 0, Math.PI * 2);
-    tctx.fillStyle = '#E0F2FE';
+    tctx.arc(bx, by, 130, 0, Math.PI * 2);
+    tctx.fillStyle = theme.plazaCenter;
     tctx.fill();
     tctx.lineWidth = 3;
-    tctx.strokeStyle = '#0284C7';
+    tctx.strokeStyle = theme.plazaAccent;
     tctx.stroke();
 
-    // 8 瓣海洋罗盘星芒
+    // 主题中心纹饰：温暖木栈道放射扇瓣 + 精致徽记环
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
       const isMain = i % 2 === 0;
-      const tipR = isMain ? 128 : 96;
-      const sideR = 32;
+      const tipR = isMain ? 120 : 88;
+      const sideR = 30;
       tctx.save();
       tctx.translate(bx, by);
       tctx.rotate(a);
-      // 左半瓣（亮海蓝）
-      tctx.fillStyle = isMain ? '#0EA5E9' : '#38BDF8';
+      tctx.fillStyle = isMain ? theme.plazaAccent : theme.plazaAccentLight;
+      tctx.globalAlpha = 0.28;
       tctx.beginPath();
       tctx.moveTo(0, 0);
       tctx.lineTo(tipR, 0);
-      tctx.lineTo(sideR, -14);
+      tctx.lineTo(sideR, -13);
       tctx.closePath();
       tctx.fill();
-      // 右半瓣（海浪白）
-      tctx.fillStyle = '#FFFFFF';
+      tctx.fillStyle = theme.plazaOuter;
       tctx.beginPath();
       tctx.moveTo(0, 0);
       tctx.lineTo(tipR, 0);
-      tctx.lineTo(sideR, 14);
+      tctx.lineTo(sideR, 13);
       tctx.closePath();
       tctx.fill();
-
-      tctx.strokeStyle = '#0369A1';
+      tctx.globalAlpha = 0.55;
+      tctx.strokeStyle = theme.plazaAccent;
       tctx.lineWidth = 1.6;
       tctx.beginPath();
       tctx.moveTo(0, 0);
@@ -570,10 +635,12 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     }
 
     tctx.beginPath();
-    tctx.arc(bx, by, 92, 0, Math.PI * 2);
-    tctx.strokeStyle = 'rgba(2, 132, 199, 0.35)';
+    tctx.arc(bx, by, 86, 0, Math.PI * 2);
+    tctx.strokeStyle = theme.plazaBorder;
+    tctx.globalAlpha = 0.32;
     tctx.lineWidth = 2.5;
     tctx.stroke();
+    tctx.globalAlpha = 1;
 
     // 4 盏对称暖色小灯柱
     const lampOffsets = [
@@ -585,13 +652,12 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     for (const [lxOff, lyOff] of lampOffsets) {
       const lx = bx + lxOff;
       const ly = by + lyOff;
-      // 底座阴影与石座
       tctx.fillStyle = 'rgba(15, 23, 42, 0.2)';
       tctx.beginPath();
       tctx.ellipse(lx, ly + 6, 13, 6, 0, 0, Math.PI * 2);
       tctx.fill();
 
-      tctx.fillStyle = '#64748B';
+      tctx.fillStyle = '#78716C';
       tctx.strokeStyle = '#1E293B';
       tctx.lineWidth = 2.2;
       tctx.beginPath();
@@ -599,14 +665,12 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       tctx.fill();
       tctx.stroke();
 
-      // 灯柱立杆
-      tctx.fillStyle = '#334155';
+      tctx.fillStyle = '#44403C';
       drawRoundedRectPath(tctx, lx - 3, ly - 18, 6, 18, 2);
       tctx.fill();
       tctx.stroke();
 
-      // 暖色灯笼头
-      tctx.fillStyle = '#FEF08A';
+      tctx.fillStyle = theme.lampGlow || '#FEF08A';
       tctx.beginPath();
       tctx.arc(lx, ly - 21, 9, 0, Math.PI * 2);
       tctx.fill();
@@ -619,6 +683,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     }
     tctx.restore();
 
+    bakedThemeId = theme.id;
     terrainReady = true;
     return true;
   }
@@ -664,6 +729,11 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
   let currentOpts = {};
   let currentMode = 'classic'; // 'classic' | 'endless' | 'blitz'
   let currentWeaponId = 'blaster';
+  let currentHeroId = 'fish_captain';
+  let currentQuestionStyle = 'mixed';
+  let resolvedQuestionMode = 'choose_word';
+  let phonicsState = null; // { steps: string[], stepIdx: number, word }
+  let questionCycleCount = 0;
   let nextEntityId = 1;
   let wordDirector = null;
   let notifiedExpandedUnits = new Set();
@@ -713,7 +783,11 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     radius: WORLD_CONFIG.heroRadius,
     hp: WORLD_CONFIG.heroMaxHp,
     maxHp: WORLD_CONFIG.heroMaxHp,
+    shield: 0,
+    maxShield: 0,
     facing: 1,
+    facingAngle: Math.PI * 0.5,
+    dir8: 2,
     aimAngle: 0,
     moving: false,
     animTime: 0,
@@ -729,6 +803,9 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     rollCooldown: 0,
     rollDirX: 1,
     rollDirY: 0,
+    skillCharge: 3, // 找对 3 词满格可放 [C] 战术技，开局默认就绪 1 次
+    skillCooldown: 0,
+    aegisTimer: 0,
     invulnTimer: 0,
     flashTimer: 0,
     isDead: false,
@@ -749,6 +826,8 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
   let fishDrones = [];
   let lootDrops = [];
   let projectiles = [];
+  let mortarShells = [];
+  let burnZones = [];
   let frostTrails = [];
   let slashArcs = [];
   let shockwaves = [];
@@ -756,13 +835,13 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
   let laserBeams = [];
   let particles = [];
   let popups = [];
-  const ambientMotes = Array.from({ length: 14 }, (_, idx) => ({
+  const ambientMotes = Array.from({ length: 18 }, (_, idx) => ({
     u: (idx * 0.271) % 1,
     v: (idx * 0.619) % 1,
     vx: 0.012 + (idx % 3) * 0.006,
     vy: 0.016 + (idx % 4) * 0.005,
     phase: idx * 0.85,
-    size: 4.2 + (idx % 3) * 1.4,
+    size: 4.2 + (idx % 3) * 1.6,
     color: idx % 2 === 0 ? '#4ADE80' : '#84CC16',
   }));
 
@@ -775,9 +854,13 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     crateTimer: 4.5,
   };
 
-  // ---------- 4.5 肉鸽词条、弹药与词能查询工具 ----------
+  // ---------- 4.5 干员、肉鸽词条、弹药与词能查询工具 ----------
   function getPerkStack(perkId) {
     return state.activePerks[perkId] || 0;
+  }
+
+  function getHeroConfig() {
+    return HERO_MAP.get(currentHeroId) || HERO_ROSTER[0];
   }
 
   function getWeaponConfig() {
@@ -800,10 +883,12 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     return Math.round(100 * (1 + 0.45 * getPerkStack('tower_battery')));
   }
 
+  function isEnergyTower(b) {
+    return Boolean(b && (b.type === 'turret' || b.type === 'frost' || b.type === 'mortar'));
+  }
+
   function getAvgTowerEnergy() {
-    const towers = pads
-      .map((s) => s.building)
-      .filter((b) => b && (b.type === 'turret' || b.type === 'frost'));
+    const towers = pads.map((s) => s.building).filter(isEnergyTower);
     if (towers.length === 0) return 100;
     const totalPct = towers.reduce((sum, b) => {
       const maxE = b.maxEnergy || getTowerMaxEnergy();
@@ -867,7 +952,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     const maxE = getTowerMaxEnergy();
     for (const slot of pads) {
       const b = slot.building;
-      if (!b || (b.type !== 'turret' && b.type !== 'frost')) continue;
+      if (!isEnergyTower(b)) continue;
       b.maxEnergy = maxE;
       const curE = typeof b.energy === 'number' ? b.energy : maxE;
       b.energy = full ? maxE : Math.min(maxE, curE + maxE * fraction);
@@ -881,6 +966,11 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     hero.maxAmmo = getHeroMaxAmmo();
     hero.ammo = hero.maxAmmo;
     hero.reloadTimer = 0;
+    hero.skillCharge = Math.min(3, (hero.skillCharge || 0) + 1);
+    if (currentHeroId === 'bubble_knight' && hero.maxShield > 0) {
+      hero.shield = Math.min(hero.maxShield, hero.shield + 15);
+      spawnPopup(hero.x, hero.y - 92, '🛡️ +15 护盾!', '#38BDF8', 0.98);
+    }
     safeActionSfx('reload');
     spawnPopup(hero.x, hero.y - 72, '🔋 秒满弹!', '#38BDF8', 1.0);
 
@@ -1002,7 +1092,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       const newMax = getTowerMaxEnergy();
       for (const slot of pads) {
         const b = slot.building;
-        if (!b || (b.type !== 'turret' && b.type !== 'frost')) continue;
+        if (!isEnergyTower(b)) continue;
         const oldMax = b.maxEnergy || 100;
         const delta = Math.max(0, newMax - oldMax);
         b.maxEnergy = newMax;
@@ -1185,78 +1275,180 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     };
   }
 
-  function spawnDayTargetsForBounty() {
+  function resolveNextQuestionMode(bountyWord) {
+    let mode = currentQuestionStyle;
+    if (mode === 'mixed') {
+      const cycle = ['choose_word', 'choose_meaning', 'listen', 'phonics'];
+      mode = cycle[questionCycleCount % cycle.length];
+      questionCycleCount += 1;
+    }
+    if (mode === 'phonics') {
+      const sylLen = bountyWord?.syllables?.length || 0;
+      const cleanLen = String(bountyWord?.en || '').replace(/\s+/g, '').length;
+      if (sylLen < 2 && cleanLen < 3) {
+        mode = 'choose_word';
+      }
+    }
+    return mode;
+  }
+
+  function findClearTargetPos(existingList, isBlitz, i, total) {
+    const baseAngle = randRange(0, Math.PI * 2);
+    let tx = WORLD_CONFIG.baseX;
+    let ty = WORLD_CONFIG.baseY;
+    for (let attempt = 0; attempt < 28; attempt++) {
+      const ang = baseAngle + i * ((Math.PI * 2) / total) + randRange(-0.34, 0.34);
+      const dist = isBlitz ? randRange(230, 440) : randRange(300, 540);
+      const clamped = clampToIsland(
+        WORLD_CONFIG.baseX + Math.cos(ang) * dist,
+        WORLD_CONFIG.baseY + Math.sin(ang) * dist,
+        65,
+      );
+      const tooCloseToBase = dist2(clamped.x, clamped.y, WORLD_CONFIG.baseX, WORLD_CONFIG.baseY) < (isBlitz ? 200 * 200 : 255 * 255);
+      const tooCloseToHero = dist2(clamped.x, clamped.y, hero.x, hero.y) < 130 * 130;
+      const tooCloseToPad = !isBlitz && pads.some((p) => dist2(clamped.x, clamped.y, p.pad.x, p.pad.y) < 92 * 92);
+      const tooCloseToOther = existingList.some((t) => dist2(clamped.x, clamped.y, t.x, t.y) < 190 * 190);
+      tx = clamped.x;
+      ty = clamped.y;
+      if (!tooCloseToBase && !tooCloseToHero && !tooCloseToPad && !tooCloseToOther) break;
+    }
+    return { x: tx, y: ty };
+  }
+
+  function spawnDayTargetsForBounty(forcedMode = null) {
     dayTargets = [];
     const isBlitz = currentMode === 'blitz';
-    const targetTotal = isBlitz ? 4 : WORLD_CONFIG.dayTargetCount;
-    const { bountyWord, distractors } = pickBountySet(targetTotal - 1);
+    const { bountyWord, distractors } = pickBountySet(3);
     state.bountyWord = bountyWord;
     state.recentWordIds.push(bountyWord.id);
     if (state.recentWordIds.length > 8) state.recentWordIds.shift();
 
+    const qMode = forcedMode || resolveNextQuestionMode(bountyWord);
+    resolvedQuestionMode = qMode;
+
     const kinds = isBlitz
       ? ['word_slime', 'word_slime', 'word_slime', 'word_slime']
-      : ['tree', 'crystal', 'word_slime'];
+      : ['tree', 'crystal', 'word_slime', 'tree'];
 
-    const entries = [{ word: bountyWord, isCorrect: true }];
-    for (let i = 0; i < targetTotal - 1; i++) {
-      entries.push({ word: distractors[i], isCorrect: false });
-    }
-    for (let i = entries.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [entries[i], entries[j]] = [entries[j], entries[i]];
-    }
+    if (qMode === 'phonics') {
+      const challenge =
+        typeof memory?.buildPhonicsChallenge === 'function'
+          ? memory.buildPhonicsChallenge(bountyWord, 2)
+          : {
+              steps:
+                Array.isArray(bountyWord.syllables) && bountyWord.syllables.length >= 2
+                  ? bountyWord.syllables
+                  : [bountyWord.en.slice(0, Math.ceil(bountyWord.en.length / 2)), bountyWord.en.slice(Math.ceil(bountyWord.en.length / 2))],
+              distractors: ['ba', 'mo'],
+            };
+      phonicsState = {
+        word: bountyWord,
+        steps: challenge.steps,
+        stepIdx: 0,
+        stepMisses: 0,
+      };
 
-    const baseAngle = randRange(0, Math.PI * 2);
-    for (let i = 0; i < targetTotal; i++) {
-      const entry = entries[i % entries.length];
-      const kind = isBlitz ? 'word_slime' : kinds[(i + state.wordsLearnedCount) % kinds.length];
-
-      let tx = WORLD_CONFIG.baseX;
-      let ty = WORLD_CONFIG.baseY;
-      for (let attempt = 0; attempt < 26; attempt++) {
-        const ang = baseAngle + i * ((Math.PI * 2) / targetTotal) + randRange(-0.34, 0.34);
-        const dist = isBlitz ? randRange(240, 440) : randRange(310, 540);
-        const clamped = clampToIsland(
-          WORLD_CONFIG.baseX + Math.cos(ang) * dist,
-          WORLD_CONFIG.baseY + Math.sin(ang) * dist,
-          65,
-        );
-        const tooCloseToBase = dist2(clamped.x, clamped.y, WORLD_CONFIG.baseX, WORLD_CONFIG.baseY) < (isBlitz ? 200 * 200 : 260 * 260);
-        const tooCloseToHero = dist2(clamped.x, clamped.y, hero.x, hero.y) < 135 * 135;
-        const tooCloseToPad = !isBlitz && pads.some((p) => dist2(clamped.x, clamped.y, p.pad.x, p.pad.y) < 95 * 95);
-        const tooCloseToOther = dayTargets.some((t) => dist2(clamped.x, clamped.y, t.x, t.y) < 210 * 210);
-        tx = clamped.x;
-        ty = clamped.y;
-        if (!tooCloseToBase && !tooCloseToHero && !tooCloseToPad && !tooCloseToOther) break;
+      const entries = [];
+      challenge.steps.forEach((syl, idx) => {
+        entries.push({ word: bountyWord, label: syl, stepIndex: idx, isCorrect: true });
+      });
+      challenge.distractors.forEach((ds) => {
+        entries.push({ word: bountyWord, label: ds, stepIndex: -1, isCorrect: false });
+      });
+      for (let i = entries.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [entries[i], entries[j]] = [entries[j], entries[i]];
       }
 
-      const targetHp = isBlitz ? (entry.isCorrect ? 34 : 28) : entry.isCorrect ? 42 : 34;
-      dayTargets.push({
-        id: nextEntityId++,
-        kind,
-        x: tx,
-        y: ty,
-        anchorX: tx,
-        anchorY: ty,
-        wanderAngle: randRange(0, Math.PI * 2),
-        wanderSpeed: isBlitz ? randRange(1.8, 2.5) : 1.1,
-        facing: tx >= hero.x ? -1 : 1,
-        radius: kind === 'word_slime' ? 28 : 34,
-        hp: targetHp,
-        maxHp: targetHp,
-        word: entry.word,
-        isCorrect: entry.isCorrect,
-        flashTimer: 0,
-        stunTimer: 0,
-        wobbleTimer: 0,
-        squashX: 1,
-        squashY: 1,
-        tilt: 0,
-      });
+      const total = entries.length;
+      for (let i = 0; i < total; i++) {
+        const entry = entries[i];
+        const kind = isBlitz ? 'word_slime' : kinds[(i + state.wordsLearnedCount) % kinds.length];
+        const pos = findClearTargetPos(dayTargets, isBlitz, i, total);
+        const targetHp = isBlitz ? 24 : 28;
+        dayTargets.push({
+          id: nextEntityId++,
+          kind,
+          x: pos.x,
+          y: pos.y,
+          anchorX: pos.x,
+          anchorY: pos.y,
+          wanderAngle: randRange(0, Math.PI * 2),
+          wanderSpeed: isBlitz ? randRange(1.7, 2.3) : 0.95,
+          facing: pos.x >= hero.x ? -1 : 1,
+          radius: kind === 'word_slime' ? 28 : 34,
+          hp: targetHp,
+          maxHp: targetHp,
+          word: entry.word,
+          labelText: entry.label,
+          stepIndex: entry.stepIndex,
+          isCorrect: entry.isCorrect,
+          flashTimer: 0,
+          stunTimer: 0,
+          wobbleTimer: 0,
+          squashX: 1,
+          squashY: 1,
+          tilt: 0,
+        });
+      }
+    } else {
+      phonicsState = null;
+      const targetTotal = isBlitz ? 4 : WORLD_CONFIG.dayTargetCount;
+      const entries = [{ word: bountyWord, isCorrect: true }];
+      for (let i = 0; i < targetTotal - 1; i++) {
+        entries.push({ word: distractors[i], isCorrect: false });
+      }
+      for (let i = entries.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [entries[i], entries[j]] = [entries[j], entries[i]];
+      }
+
+      for (let i = 0; i < targetTotal; i++) {
+        const entry = entries[i % entries.length];
+        const kind = isBlitz ? 'word_slime' : kinds[(i + state.wordsLearnedCount) % kinds.length];
+        const pos = findClearTargetPos(dayTargets, isBlitz, i, targetTotal);
+        const targetHp = isBlitz ? (entry.isCorrect ? 34 : 28) : entry.isCorrect ? 42 : 34;
+        const labelText = qMode === 'choose_meaning' ? shortZhText(entry.word.zh, 9) : entry.word.en;
+        dayTargets.push({
+          id: nextEntityId++,
+          kind,
+          x: pos.x,
+          y: pos.y,
+          anchorX: pos.x,
+          anchorY: pos.y,
+          wanderAngle: randRange(0, Math.PI * 2),
+          wanderSpeed: isBlitz ? randRange(1.8, 2.5) : 1.1,
+          facing: pos.x >= hero.x ? -1 : 1,
+          radius: kind === 'word_slime' ? 28 : 34,
+          hp: targetHp,
+          maxHp: targetHp,
+          word: entry.word,
+          labelText,
+          stepIndex: -1,
+          isCorrect: entry.isCorrect,
+          flashTimer: 0,
+          stunTimer: 0,
+          wobbleTimer: 0,
+          squashX: 1,
+          squashY: 1,
+          tilt: 0,
+        });
+      }
+
+      if (qMode === 'listen') {
+        try {
+          audio?.speakWord?.(bountyWord.en);
+        } catch {
+          // ignore
+        }
+      }
     }
 
-    callbacks.onBountyChange?.(bountyWord);
+    callbacks.onBountyChange?.({
+      word: bountyWord,
+      mode: resolvedQuestionMode,
+      phonics: phonicsState ? { ...phonicsState, steps: [...phonicsState.steps] } : null,
+    });
     emitStateChange(true);
   }
 
@@ -1266,6 +1458,15 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     state.bountyWord = bountyWord;
     state.recentWordIds.push(bountyWord.id);
     if (state.recentWordIds.length > 8) state.recentWordIds.shift();
+
+    let crateMode = currentQuestionStyle;
+    if (crateMode === 'mixed' || crateMode === 'phonics') {
+      const poolModes = ['choose_word', 'choose_meaning', 'listen'];
+      crateMode = poolModes[questionCycleCount % poolModes.length];
+      questionCycleCount += 1;
+    }
+    resolvedQuestionMode = crateMode;
+    phonicsState = null;
 
     const entries = [
       { word: bountyWord, isCorrect: true },
@@ -1299,6 +1500,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         hp: ent.isCorrect ? 36 : 30,
         maxHp: ent.isCorrect ? 36 : 30,
         word: ent.word,
+        labelText: crateMode === 'choose_meaning' ? shortZhText(ent.word.zh, 9) : ent.word.en,
         isCorrect: ent.isCorrect,
         flashTimer: 0,
         stunTimer: 0,
@@ -1309,8 +1511,20 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       });
     }
 
+    if (crateMode === 'listen') {
+      try {
+        audio?.speakWord?.(bountyWord.en);
+      } catch {
+        // ignore
+      }
+    }
+
     spawnPopup(base.x, base.y - 108, '🎁 单词金宝箱空投!', '#FFC312', 1.2);
-    callbacks.onBountyChange?.(bountyWord);
+    callbacks.onBountyChange?.({
+      word: bountyWord,
+      mode: resolvedQuestionMode,
+      phonics: null,
+    });
     emitStateChange(true);
   }
 
@@ -1482,10 +1696,69 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
   }
 
   function handleCorrectTargetBroken(target) {
+    // 音节拼读模式：需按顺序击破每个音节块
+    if (resolvedQuestionMode === 'phonics' && phonicsState && target.stepIndex >= 0) {
+      if (target.stepIndex !== phonicsState.stepIdx) {
+        // 点错音节顺序：温柔提示 + 播一遍读音，不直接泄题
+        phonicsState.stepMisses = (phonicsState.stepMisses || 0) + 1;
+        target.stunTimer = 0.65;
+        target.hp = target.maxHp;
+        target.flashTimer = 0.25;
+        applySquash(target, 0.8, 1.24);
+        safeSfx('error', { volume: 0.45 });
+        try {
+          audio?.speakWord?.(state.bountyWord?.en);
+        } catch {
+          // ignore
+        }
+        spawnPopup(hero.x, hero.y - 48, `顺序不对！先拼第 ${phonicsState.stepIdx + 1} 段`, '#F59E0B', 1.05);
+        callbacks.onBountyChange?.({
+          word: state.bountyWord,
+          mode: resolvedQuestionMode,
+          phonics: { ...phonicsState, steps: [...phonicsState.steps] },
+        });
+        return;
+      }
+
+      // 命中当前需要音节块
+      phonicsState.stepMisses = 0;
+      phonicsState.stepIdx += 1;
+      const done = phonicsState.stepIdx >= phonicsState.steps.length;
+      const idx = dayTargets.indexOf(target);
+      if (idx !== -1) dayTargets.splice(idx, 1);
+      playComboAudio(phonicsState.stepIdx);
+      spawnParticles(target.x, target.y, 12, ['#38BDF8', '#FFC312', '#84CC16'], 70, 200, 4.5);
+
+      if (!done) {
+        spawnPopup(target.x, target.y - 32, `🧩 ${target.labelText} ✓`, '#38BDF8', 1.15);
+        callbacks.onBountyChange?.({
+          word: state.bountyWord,
+          mode: resolvedQuestionMode,
+          phonics: { ...phonicsState, steps: [...phonicsState.steps] },
+        });
+        emitStateChange(true);
+        return;
+      }
+      // 全部音节拼成：额外彩墨音爆 + 常规全词奖励！
+      shockwaves.push({
+        x: target.x,
+        y: target.y,
+        radius: 20,
+        maxRadius: 230,
+        color: 'rainbow',
+        life: 0.4,
+        maxLife: 0.4,
+      });
+      spawnPopup(target.x, target.y - 58, '🧩 拼读音爆!', '#A855F7', 1.28);
+    }
+
     const mult = currentDiff.rewardMult || 1;
     const wordCritBonus = 1 + 0.3 * getPerkStack('word_crit');
-    const woodGain = Math.round((target.kind === 'tree' ? 12 : 9) * mult * wordCritBonus);
-    const crystalGain = Math.round((target.kind === 'crystal' ? 10 : 7) * mult * wordCritBonus);
+    const heroBonus = currentHeroId === 'star_deer' ? 1.25 : 1.0;
+    const modeBonus = resolvedQuestionMode === 'listen' ? 1.35 : resolvedQuestionMode === 'phonics' ? 1.2 : 1.0;
+    const totalMult = mult * wordCritBonus * heroBonus * modeBonus;
+    const woodGain = Math.round((target.kind === 'tree' ? 12 : 9) * totalMult);
+    const crystalGain = Math.round((target.kind === 'crystal' ? 10 : 7) * totalMult);
 
     if (currentMode !== 'blitz') {
       const instantWood = Math.ceil(woodGain * 0.55);
@@ -1509,7 +1782,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     }
 
     if (currentMode === 'blitz') {
-      const scoreAdd = Math.round((120 + state.combo * 38) * wordCritBonus);
+      const scoreAdd = Math.round((120 + state.combo * 38) * wordCritBonus * heroBonus * modeBonus);
       state.blitzScore += scoreAdd;
       shockwaves.push({
         x: target.x,
@@ -1584,13 +1857,31 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       // ignore
     }
 
+    if (resolvedQuestionMode === 'phonics' && phonicsState) {
+      phonicsState.stepMisses = (phonicsState.stepMisses || 0) + 1;
+      callbacks.onBountyChange?.({
+        word: state.bountyWord,
+        mode: resolvedQuestionMode,
+        phonics: { ...phonicsState, steps: [...phonicsState.steps] },
+      });
+    }
+
     addShake(4);
     spawnParticles(target.x, target.y, 10, ['#FB7185', '#FDE047', '#CBD5E1'], 60, 180, 5);
-    spawnPopup(hero.x, hero.y - 46, `-6 HP · 是 ${state.bountyWord.en}`, '#FB7185', 1.1);
+    const tipTxt =
+      resolvedQuestionMode === 'phonics' && phonicsState
+        ? `再听发音拼第 ${phonicsState.stepIdx + 1} 段`
+        : resolvedQuestionMode === 'choose_meaning'
+          ? `意思是 ${shortZhText(state.bountyWord?.zh, 8)}`
+          : `是 ${state.bountyWord?.en || ''}`;
+    spawnPopup(hero.x, hero.y - 46, `-6 HP · ${tipTxt}`, '#FB7185', 1.1);
 
     callbacks.onWrongFeedback?.({
       targetWord: target.word,
+      targetLabel: target.labelText || target.word?.en || '',
       expectedWord: state.bountyWord,
+      mode: resolvedQuestionMode,
+      stepIdx: phonicsState ? phonicsState.stepIdx : -1,
     });
     emitStateChange(true);
   }
@@ -1734,6 +2025,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
           turret: BUILDINGS.turret.levels[0],
           frost: BUILDINGS.frost.levels[0],
           windmill: BUILDINGS.windmill.levels[0],
+          mortar: BUILDINGS.mortar.levels[0],
         },
       };
     }
@@ -1823,8 +2115,8 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       level: 1,
       hp: maxHp,
       maxHp,
-      energy: type === 'turret' || type === 'frost' ? towerMaxE : 100,
-      maxEnergy: type === 'turret' || type === 'frost' ? towerMaxE : 100,
+      energy: type === 'turret' || type === 'frost' || type === 'mortar' ? towerMaxE : 100,
+      maxEnergy: type === 'turret' || type === 'frost' || type === 'mortar' ? towerMaxE : 100,
       investedWood: lv1.wood,
       investedCrystal: lv1.crystal,
       cooldown: type === 'windmill' ? lv1.rate * 0.4 : 0.15,
@@ -1832,6 +2124,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       branchId: null,
       branchName: '',
       aimAngle: 0,
+      idlePhase: randRange(0, Math.PI * 2),
       recoil: 0,
       spinAngle: 0,
       muzzleFlashTimer: 0,
@@ -1872,7 +2165,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     const hpBonus = b.type === 'wall' ? 1 + 0.25 * thornStack : 1;
     b.maxHp = Math.round(nextLv.hp * hpBonus);
     b.hp = b.maxHp;
-    if (b.type === 'turret' || b.type === 'frost') {
+    if (b.type === 'turret' || b.type === 'frost' || b.type === 'mortar') {
       b.maxEnergy = getTowerMaxEnergy();
       b.energy = b.maxEnergy;
     }
@@ -2221,7 +2514,8 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
   }
 
   function rollHeroDamage(baseDmg) {
-    const critChance = 0.2 * getPerkStack('word_crit');
+    const heroCritBonus = currentHeroId === 'star_deer' ? 0.18 : 0;
+    const critChance = heroCritBonus + 0.2 * getPerkStack('word_crit');
     const isCrit = critChance > 0 && Math.random() < critChance;
     return {
       dmg: isCrit ? Math.round(baseDmg * 1.75) : Math.round(baseDmg),
@@ -2309,8 +2603,9 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     const multishotStack = getPerkStack('multishot');
     const homingStack = getPerkStack('homing');
     const overloadFireMult = hero.overloadTimer > 0 ? 1.35 : 1;
+    const fishComboFireMult = currentHeroId === 'fish_captain' && state.combo >= 3 ? 1.15 : 1;
 
-    hero.fireTimer = weapon.fireInterval / ((1 + 0.25 * rapidStack) * overloadFireMult);
+    hero.fireTimer = weapon.fireInterval / ((1 + 0.25 * rapidStack) * overloadFireMult * fishComboFireMult);
     hero.actionTimer = 0.22;
     hero.weaponRecoil = 1;
     applySquash(hero, 1.18, 0.84, hero.facing * 0.08);
@@ -2322,10 +2617,13 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       angle = Math.atan2(target.y - hero.y, target.x - hero.x);
       hero.facing = target.x >= hero.x ? 1 : -1;
       hero.aimAngle = angle;
+      hero.facingAngle = angle;
+      hero.dir8 = get8DirIndex(angle);
     }
 
-    const muzzleX = hero.x + Math.cos(angle) * 26;
-    const muzzleY = hero.y + Math.sin(angle) * 26 - 5;
+    const mDist = weapon.muzzleDist || 26;
+    const muzzleX = hero.x + Math.cos(angle) * mDist;
+    const muzzleY = hero.y - 6 + Math.sin(angle) * mDist;
     const totalShots = 1 + multishotStack;
     const multishotDmgMult = multishotStack > 0 ? 1 / (1 + 0.22 * multishotStack) : 1;
     const scaledBaseDmg = weapon.dmg * multishotDmgMult;
@@ -2389,6 +2687,152 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
           }
         }
         triggerChainLightningFrom(mainT.x, mainT.y, mainT, baseChains, Math.round(dmg * 0.7), '#FACC15', { fromHero: true });
+      }
+    } else if (currentWeaponId === 'prism_laser') {
+      // 彩虹棱镜枪：瞬发贯穿炫彩激光束 + 折射 2 枚追踪星点
+      safeActionSfx('prism');
+      const beamLen = weapon.range;
+      for (let i = 0; i < totalShots; i++) {
+        const offset = (i - (totalShots - 1) / 2) * spreadStep;
+        const a = angle + offset;
+        const bx2 = muzzleX + Math.cos(a) * beamLen;
+        const by2 = muzzleY + Math.sin(a) * beamLen;
+        laserBeams.push({
+          x1: muzzleX,
+          y1: muzzleY,
+          x2: bx2,
+          y2: by2,
+          color: '#EC4899',
+          rainbow: true,
+          life: 0.18,
+          maxLife: 0.18,
+        });
+        const ux = Math.cos(a);
+        const uy = Math.sin(a);
+        const allCands = [...enemies, ...dayTargets.filter((t) => t.stunTimer <= 0), ...wordCrates.filter((c) => c.stunTimer <= 0)];
+        let hitFirst = null;
+        for (const ent of allCands) {
+          if (!ent || ent.hp <= 0) continue;
+          const rx = ent.x - muzzleX;
+          const ry = ent.y - muzzleY;
+          const proj = rx * ux + ry * uy;
+          if (proj >= -10 && proj <= beamLen) {
+            const perp = Math.abs(rx * -uy + ry * ux);
+            if (perp <= (ent.radius || 24) + 14) {
+              const { dmg, isCrit } = rollHeroDamage(scaledBaseDmg);
+              applyHitToGenericEntity(ent, dmg, isCrit, { fromHero: true });
+              if (!hitFirst) hitFirst = ent;
+            }
+          }
+        }
+        if (hitFirst) {
+          for (let rIdx = 0; rIdx < 2; rIdx++) {
+            const ra = a + (rIdx === 0 ? 0.55 : -0.55);
+            projectiles.push({
+              id: nextEntityId++,
+              fromHero: true,
+              kind: 'ink_bubble',
+              x: hitFirst.x,
+              y: hitFirst.y,
+              vx: Math.cos(ra) * 620,
+              vy: Math.sin(ra) * 620,
+              speed: 620,
+              radius: 7,
+              dmg: Math.max(6, Math.round(scaledBaseDmg * 0.45)),
+              isCrit: false,
+              homing: Math.max(1, homingStack),
+              splash: 0,
+              color: rIdx === 0 ? '#38BDF8' : '#FACC15',
+              life: 0.42,
+              trail: [],
+            });
+          }
+        }
+      }
+    } else if (currentWeaponId === 'bubble_shotgun') {
+      // 泡泡霰弹筒：5 发扇形彩虹泡泡爆射
+      safeActionSfx('shotgun');
+      const pellets = (weapon.pellets || 5) + multishotStack * 2;
+      const arcSpan = weapon.spreadRad || 0.52;
+      slashArcs.push({ kind: 'muzzle', x: muzzleX, y: muzzleY, angle, radius: 30, life: 0.12, maxLife: 0.12 });
+      for (let i = 0; i < pellets; i++) {
+        const frac = pellets > 1 ? i / (pellets - 1) - 0.5 : 0;
+        const a = angle + frac * arcSpan;
+        const { dmg, isCrit } = rollHeroDamage(scaledBaseDmg);
+        projectiles.push({
+          id: nextEntityId++,
+          fromHero: true,
+          kind: 'ink_bubble',
+          x: muzzleX,
+          y: muzzleY,
+          vx: Math.cos(a) * weapon.speed,
+          vy: Math.sin(a) * weapon.speed,
+          speed: weapon.speed,
+          radius: 9,
+          dmg,
+          isCrit,
+          homing: homingStack > 0 ? homingStack : 0,
+          splash: 0,
+          color: INK_PALETTE[i % INK_PALETTE.length],
+          life: 0.46,
+          trail: [],
+        });
+      }
+    } else if (currentWeaponId === 'star_bow') {
+      // 星光穿透弓：高速直线穿透星光箭
+      safeActionSfx('bow');
+      for (let i = 0; i < totalShots; i++) {
+        const offset = (i - (totalShots - 1) / 2) * spreadStep;
+        const a = angle + offset;
+        const { dmg, isCrit } = rollHeroDamage(scaledBaseDmg);
+        projectiles.push({
+          id: nextEntityId++,
+          fromHero: true,
+          kind: 'star_arrow',
+          x: muzzleX,
+          y: muzzleY,
+          vx: Math.cos(a) * weapon.speed,
+          vy: Math.sin(a) * weapon.speed,
+          speed: weapon.speed,
+          pierceLeft: weapon.pierce || 3,
+          hitIds: new Set(),
+          radius: 11,
+          dmg,
+          isCrit,
+          homing: homingStack > 0 ? homingStack : 0,
+          splash: 0,
+          color: '#38BDF8',
+          life: 0.65,
+          trail: [],
+        });
+      }
+    } else if (currentWeaponId === 'flame_cannon') {
+      // 烈焰彩墨炮：高爆火焰彩墨球 + 落地灼烧火环
+      safeActionSfx('flame');
+      slashArcs.push({ kind: 'muzzle', x: muzzleX, y: muzzleY, angle, radius: 32, life: 0.14, maxLife: 0.14 });
+      for (let i = 0; i < totalShots; i++) {
+        const offset = (i - (totalShots - 1) / 2) * spreadStep;
+        const a = angle + offset;
+        const { dmg, isCrit } = rollHeroDamage(scaledBaseDmg);
+        projectiles.push({
+          id: nextEntityId++,
+          fromHero: true,
+          kind: 'flame_orb',
+          x: muzzleX,
+          y: muzzleY,
+          vx: Math.cos(a) * weapon.speed,
+          vy: Math.sin(a) * weapon.speed,
+          speed: weapon.speed,
+          radius: 13,
+          dmg,
+          isCrit,
+          homing: homingStack > 0 ? homingStack : 0,
+          splash: weapon.splash || 72,
+          burnSec: weapon.burnSec || 2.5,
+          color: '#F97316',
+          life: 0.68,
+          trail: [],
+        });
       }
     } else if (currentWeaponId === 'boomerang') {
       // 回旋彩墨镖：去程+回程穿透所有目标
@@ -2668,6 +3112,85 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     return false;
   }
 
+  function triggerHeroTacticSkill() {
+    if (!running || hero.isDead || state.phase === 'victory' || state.phase === 'defeat') return false;
+    if ((hero.skillCharge || 0) < 3 || hero.skillCooldown > 0) {
+      safeSfx('error', { volume: 0.45 });
+      spawnPopup(hero.x, hero.y - 48, `充能中 ${hero.skillCharge || 0}/3词`, '#94A3B8', 0.95);
+      return false;
+    }
+
+    const heroCfg = getHeroConfig();
+    hero.skillCharge = 0;
+    hero.skillCooldown = 6.0;
+    hero.actionTimer = 0.36;
+    applySquash(hero, 0.8, 1.26);
+    safeActionSfx('tactic_skill');
+    addShake(8);
+
+    if (currentHeroId === 'bubble_knight') {
+      hero.aegisTimer = 5.0;
+      hero.shield = Math.max(hero.shield, hero.maxShield || 50);
+      base.hp = Math.min(base.maxHp, base.hp + Math.round(base.maxHp * 0.12));
+      shockwaves.push({ x: hero.x, y: hero.y, radius: 18, maxRadius: 220, color: '#38BDF8', life: 0.42, maxLife: 0.42 });
+      spawnParticles(hero.x, hero.y, 24, ['#38BDF8', '#BAE6FD', '#FFFFFF'], 80, 240, 5);
+      spawnPopup(hero.x, hero.y - 54, `🫧 ${heroCfg.skillName}! 5s无敌+基地回血`, '#38BDF8', 1.22);
+    } else if (currentHeroId === 'spark_cat') {
+      rechargeAllTowers(0.65, false);
+      state.towerOverdriveTimer = Math.max(state.towerOverdriveTimer, 6.0);
+      shockwaves.push({ x: hero.x, y: hero.y, radius: 18, maxRadius: 260, color: '#F97316', life: 0.42, maxLife: 0.42 });
+      spawnParticles(hero.x, hero.y, 24, ['#F97316', '#FACC15', '#FFFFFF'], 90, 260, 5);
+      spawnPopup(hero.x, hero.y - 54, `⚙️ ${heroCfg.skillName}! 全塔6s双倍暴走`, '#F97316', 1.22);
+    } else if (currentHeroId === 'star_deer') {
+      shockwaves.push({ x: hero.x, y: hero.y, radius: 22, maxRadius: 320, color: 'frost_crack', life: 0.45, maxLife: 0.45 });
+      for (const e of [...enemies]) {
+        if (dist2(hero.x, hero.y, e.x, e.y) <= 320 * 320) {
+          e.freezeTimer = Math.max(e.freezeTimer || 0, 3.0);
+          damageEnemy(e, 75, true, { fromHero: true });
+        }
+      }
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2;
+        const sx = hero.x + Math.cos(a) * 140;
+        const sy = hero.y + Math.sin(a) * 140;
+        lightningArcs.push({ x1: sx, y1: sy - 190, x2: sx, y2: sy, color: '#A855F7', impactRing: true, life: 0.25, maxLife: 0.25 });
+      }
+      spawnParticles(hero.x, hero.y, 28, ['#A855F7', '#38BDF8', '#FACC15'], 95, 290, 6);
+      spawnPopup(hero.x, hero.y - 54, `🌠 ${heroCfg.skillName}! 冻结+星雨`, '#A855F7', 1.22);
+    } else {
+      // 小鱼队长：彩墨风暴 16 发环绕星弹 + 立即满弹 + 2s 无敌微闪
+      hero.ammo = getHeroMaxAmmo();
+      hero.reloadTimer = 0;
+      hero.invulnTimer = Math.max(hero.invulnTimer, 2.0);
+      for (let k = 0; k < 16; k++) {
+        const a = (k / 16) * Math.PI * 2;
+        projectiles.push({
+          id: nextEntityId++,
+          fromHero: true,
+          kind: 'ink_bubble',
+          x: hero.x,
+          y: hero.y - 6,
+          vx: Math.cos(a) * 680,
+          vy: Math.sin(a) * 680,
+          speed: 680,
+          radius: 11,
+          dmg: 42,
+          isCrit: true,
+          homing: 1,
+          splash: 0,
+          color: INK_PALETTE[k % INK_PALETTE.length],
+          life: 0.72,
+          trail: [],
+        });
+      }
+      shockwaves.push({ x: hero.x, y: hero.y, radius: 18, maxRadius: 240, color: 'rainbow', life: 0.4, maxLife: 0.4 });
+      spawnPopup(hero.x, hero.y - 54, `🌀 ${heroCfg.skillName}! 16星弹+满弹`, '#38BDF8', 1.22);
+    }
+
+    emitStateChange(true);
+    return true;
+  }
+
   // ---------- 11. 伤害结算（怪物/主角/建筑/基地） ----------
   function damageEnemy(e, dmg, isBig = false, opts = {}) {
     if (!e || e.hp <= 0) return;
@@ -2780,14 +3303,25 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
   }
 
   function damageHero(dmg) {
-    if (hero.isDead || hero.invulnTimer > 0) return;
-    hero.hp = Math.max(0, hero.hp - dmg);
+    if (hero.isDead || hero.invulnTimer > 0 || hero.aegisTimer > 0) return;
+    let rem = dmg;
+    if (hero.shield > 0) {
+      const absorbed = Math.min(hero.shield, rem);
+      hero.shield -= absorbed;
+      rem -= absorbed;
+      if (absorbed > 0) {
+        spawnPopup(hero.x, hero.y - 52, `🛡️-${Math.round(absorbed)}`, '#38BDF8', 0.95);
+      }
+    }
+    if (rem > 0) {
+      hero.hp = Math.max(0, hero.hp - rem);
+      spawnPopup(hero.x, hero.y - 40, `-${Math.round(rem)}`, '#EF4444', 1.05);
+    }
     hero.flashTimer = 0.2;
     hero.invulnTimer = 0.35;
     applySquash(hero, 0.8, 1.24, -hero.facing * 0.14);
     addShake(5);
     safeSfx('hurt', { volume: 0.65 });
-    spawnPopup(hero.x, hero.y - 40, `-${Math.round(dmg)}`, '#EF4444', 1.05);
 
     if (hero.hp <= 0) {
       hero.isDead = true;
@@ -2854,8 +3388,10 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
 
   function updateWindmillsAndTowers(dt, canAttackEnemies) {
     const ocStack = getPerkStack('tower_overclock');
+    const sparkHeroBonus = currentHeroId === 'spark_cat' ? 1.2 : 1.0;
+    const sparkEnergyMult = currentHeroId === 'spark_cat' ? 0.75 : 1.0;
     const overdriveMult = state.towerOverdriveTimer > 0 ? 2.0 : 1.0;
-    const speedMult = (1 + 0.28 * ocStack) * overdriveMult;
+    const speedMult = (1 + 0.28 * ocStack) * overdriveMult * sparkHeroBonus;
     const rangeMult = 1 + 0.18 * ocStack;
 
     for (const slot of pads) {
@@ -2870,7 +3406,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       const lv = cfg.levels[b.level - 1];
 
       if (b.type === 'windmill') {
-        b.spinAngle = (b.spinAngle || 0) + dt * (2.2 + b.level * 0.55) * overdriveMult;
+        b.spinAngle = (b.spinAngle || 0) + dt * (2.4 + b.level * 0.58) * overdriveMult;
         b.cooldown -= dt * speedMult;
         if (b.cooldown <= 0) {
           b.cooldown = lv.rate || 10;
@@ -2889,11 +3425,12 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       }
 
       if (b.type === 'frost') {
-        b.spinAngle = (b.spinAngle || 0) + dt * 1.8 * overdriveMult;
+        b.spinAngle = (b.spinAngle || 0) + dt * 1.9 * overdriveMult;
       }
 
-      if (b.type === 'wall' || !canAttackEnemies) continue;
+      if (b.type === 'wall') continue;
 
+      const isTurretOrMortar = b.type === 'turret' || b.type === 'mortar';
       const towerMaxE = getTowerMaxEnergy();
       b.maxEnergy = towerMaxE;
       if (typeof b.energy !== 'number') b.energy = towerMaxE;
@@ -2901,25 +3438,38 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       const dormantRateMult = isDormant ? 0.3 : 1.0;
 
       const effRange = lv.range * rangeMult;
-      b.cooldown -= dt * speedMult * dormantRateMult;
-
-      // 哨塔实时旋转瞄准最近敌人
       let bestE = null;
-      let bestD2 = effRange * effRange;
-      for (const e of enemies) {
-        const d2 = dist2(slot.pad.x, slot.pad.y, e.x, e.y);
-        if (d2 <= bestD2) {
-          bestD2 = d2;
-          bestE = e;
+      if (canAttackEnemies) {
+        let bestD2 = effRange * effRange;
+        for (const e of enemies) {
+          const d2 = dist2(slot.pad.x, slot.pad.y, e.x, e.y);
+          if (d2 <= bestD2) {
+            bestD2 = d2;
+            bestE = e;
+          }
         }
       }
-      if (bestE && b.type === 'turret') {
-        b.aimAngle = Math.atan2(bestE.y - (slot.pad.y - 16), bestE.x - slot.pad.x);
+
+      // 炮塔 360° 活体转头：有敌怪时平滑追踪转向，无敌怪或白天时柔顺警戒摆动
+      if (isTurretOrMortar) {
+        if (bestE) {
+          const targetAng = Math.atan2(bestE.y - (slot.pad.y - 16), bestE.x - slot.pad.x);
+          const diff = shortestAngleDiff(b.aimAngle || 0, targetAng);
+          b.aimAngle = (b.aimAngle || 0) + clamp(diff, -9.5 * dt, 9.5 * dt);
+        } else {
+          const baseOutAngle = Math.atan2(slot.pad.y - WORLD_CONFIG.baseY, slot.pad.x - WORLD_CONFIG.baseX);
+          const sweepTarget = baseOutAngle + Math.sin(worldTime * 1.65 + (b.idlePhase || 0)) * 0.85;
+          const diff = shortestAngleDiff(b.aimAngle || 0, sweepTarget);
+          b.aimAngle = (b.aimAngle || 0) + clamp(diff, -2.6 * dt, 2.6 * dt);
+        }
       }
 
+      if (!canAttackEnemies) continue;
+
+      b.cooldown -= dt * speedMult * dormantRateMult;
       if (b.cooldown <= 0 && bestE) {
         b.cooldown = lv.rate;
-        const energyCost = (lv.energyCost || 2.2) * Math.pow(0.75, getPerkStack('tower_battery'));
+        const energyCost = (lv.energyCost || 2.2) * Math.pow(0.75, getPerkStack('tower_battery')) * sparkEnergyMult;
         b.energy = Math.max(0, b.energy - energyCost);
         applySquash(b, 1.16, 0.86);
         if (b.type === 'turret') {
@@ -2929,7 +3479,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
           b.muzzleFlashTimer = 0.09;
 
           if (b.level >= 3 && b.branchId === 'sniper') {
-            // 穿透激光炮：直线贯穿整排怪
             const beamLen = effRange * 1.25;
             const ex = slot.pad.x + Math.cos(ang) * beamLen;
             const ey = slot.pad.y - 16 + Math.sin(ang) * beamLen;
@@ -2958,7 +3507,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
               }
             }
           } else if (b.level >= 3 && b.branchId === 'spread') {
-            // 三联散射炮：一次 3 发扇形弹
             [-0.22, 0, 0.22].forEach((offset) => {
               const a = ang + offset;
               projectiles.push({
@@ -2966,8 +3514,8 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
                 fromHero: false,
                 fromBuilding: true,
                 kind: 'turret_bolt',
-                x: slot.pad.x + Math.cos(a) * 16,
-                y: slot.pad.y - 18 + Math.sin(a) * 16,
+                x: slot.pad.x + Math.cos(a) * 20,
+                y: slot.pad.y - 18 + Math.sin(a) * 20,
                 vx: Math.cos(a) * 720,
                 vy: Math.sin(a) * 720,
                 radius: 7,
@@ -2984,8 +3532,8 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
               fromHero: false,
               fromBuilding: true,
               kind: 'turret_bolt',
-              x: slot.pad.x + Math.cos(ang) * 14,
-              y: slot.pad.y - 18 + Math.sin(ang) * 14,
+              x: slot.pad.x + Math.cos(ang) * 18,
+              y: slot.pad.y - 18 + Math.sin(ang) * 18,
               vx: Math.cos(ang) * 700,
               vy: Math.sin(ang) * 700,
               radius: 7,
@@ -2994,6 +3542,34 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
               color: b.level >= 3 ? '#FFC312' : '#0284C7',
               life: 0.75,
               trail: [],
+            });
+          }
+        } else if (b.type === 'mortar') {
+          const ang = Math.atan2(bestE.y - (slot.pad.y - 16), bestE.x - slot.pad.x);
+          b.aimAngle = ang;
+          b.recoil = 1;
+          b.muzzleFlashTimer = 0.12;
+          safeActionSfx('mortar_launch');
+
+          const isFirework = b.level >= 3 && b.branchId === 'firework';
+          const isBreaker = b.level >= 3 && b.branchId === 'breaker';
+          const shellCount = isFirework ? 3 : 1;
+          for (let s = 0; s < shellCount; s++) {
+            const ox = s === 0 ? 0 : randRange(-58, 58);
+            const oy = s === 0 ? 0 : randRange(-58, 58);
+            mortarShells.push({
+              id: nextEntityId++,
+              sx: slot.pad.x + Math.cos(ang) * 14,
+              sy: slot.pad.y - 22 + Math.sin(ang) * 14,
+              tx: bestE.x + ox,
+              ty: bestE.y + oy,
+              t: 0,
+              dur: 0.56 + s * 0.08,
+              arcH: 105,
+              dmg: isFirework ? Math.round(lv.dmg * 0.65) : lv.dmg,
+              splash: lv.splash || 95,
+              breaker: isBreaker,
+              color: isBreaker ? '#A855F7' : INK_PALETTE[(s + b.level) % INK_PALETTE.length],
             });
           }
         } else if (b.type === 'frost') {
@@ -3124,6 +3700,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       else if (snap.quickBuildSlot === 2) buildAtActivePad('turret');
       else if (snap.quickBuildSlot === 3) buildAtActivePad('frost');
       else if (snap.quickBuildSlot === 4) buildAtActivePad('windmill');
+      else if (snap.quickBuildSlot === 5) buildAtActivePad('mortar');
       if (snap.demolishPressed) demolishActivePad();
       if (snap.altUpgradePressed) {
         if (activePad?.building && activePad.building.level === 2 && BUILDINGS[activePad.building.type]?.branches) {
@@ -3135,6 +3712,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       }
       if (snap.buildPressed) smartInteractActivePad();
     }
+    if (snap.skillPressed) triggerHeroTacticSkill();
     if (snap.rollPressed) triggerRollOrUlt();
 
     // 主角状态更新
@@ -3143,6 +3721,8 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     hero.weaponRecoil = Math.max(0, (hero.weaponRecoil || 0) - dt * 8);
     hero.overloadTimer = Math.max(0, hero.overloadTimer - dt);
     hero.rollCooldown = Math.max(0, hero.rollCooldown - dt);
+    hero.skillCooldown = Math.max(0, (hero.skillCooldown || 0) - dt);
+    hero.aegisTimer = Math.max(0, (hero.aegisTimer || 0) - dt);
     hero.invulnTimer = Math.max(0, hero.invulnTimer - dt);
     hero.flashTimer = Math.max(0, hero.flashTimer - dt);
     decaySquash(hero, dt);
@@ -3160,7 +3740,9 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       if (hero.afterimages[i].life <= 0) hero.afterimages.splice(i, 1);
     }
 
-    const heroMoveSpeed = WORLD_CONFIG.heroSpeed * (1 + 0.1 * getPerkStack('rapid_fire'));
+    const heroCfg = getHeroConfig();
+    const fishComboSpd = currentHeroId === 'fish_captain' && state.combo >= 3 ? 1.1 : 1.0;
+    const heroMoveSpeed = WORLD_CONFIG.heroSpeed * (heroCfg.speedMult || 1) * (1 + 0.1 * getPerkStack('rapid_fire')) * fishComboSpd;
 
     if (hero.isDead) {
       hero.respawnTimer -= dt;
@@ -3199,11 +3781,14 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
           hero.x += snap.moveX * heroMoveSpeed * dt;
           hero.y += snap.moveY * heroMoveSpeed * dt;
           hero.moving = true;
-          hero.animTime += dt * (4 + moveMag * 5);
+          hero.animTime += dt * (4.5 + moveMag * 5.5);
           if (Math.abs(snap.moveX) > 0.08) hero.facing = snap.moveX >= 0 ? 1 : -1;
-          hero.aimAngle = Math.atan2(snap.moveY, snap.moveX);
+          const moveAng = Math.atan2(snap.moveY, snap.moveX);
+          hero.facingAngle = moveAng;
+          hero.dir8 = get8DirIndex(moveAng);
+          if (!snap.firing) hero.aimAngle = moveAng;
 
-          // 跑动脚底小白尘
+          // 跑动脚底主题轻尘/花瓣
           hero.dustTimer -= dt;
           if (hero.dustTimer <= 0) {
             hero.dustTimer = 0.09;
@@ -3212,7 +3797,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
               y: hero.y + 16,
               vx: -snap.moveX * 35 + randRange(-14, 14),
               vy: -randRange(10, 28),
-              color: '#F8FAFC',
+              color: currentThemeId === 'sakura' ? '#FBCFE8' : '#F8FAFC',
               radius: randRange(2.6, 4.2),
               life: 0.24,
               maxLife: 0.24,
@@ -3789,6 +4374,34 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
             } else if (entType === 'crate') {
               damageWordCrate(ent, p.dmg);
             }
+          } else if (p.kind === 'flame_orb') {
+            shockwaves.push({
+              x: p.x,
+              y: p.y,
+              radius: 16,
+              maxRadius: p.splash || 72,
+              color: '#F97316',
+              life: 0.3,
+              maxLife: 0.3,
+            });
+            spawnParticles(p.x, p.y, 12, ['#F97316', '#FACC15', '#EF4444'], 70, 210, 4.5);
+            burnZones.push({
+              x: p.x,
+              y: p.y,
+              radius: p.splash || 72,
+              dmg: Math.max(4, Math.round(p.dmg * 0.26)),
+              tickTimer: 0.25,
+              life: p.burnSec || 2.5,
+              maxLife: p.burnSec || 2.5,
+            });
+            if (entType === 'enemy') {
+              for (const other of [...enemies]) {
+                if (dist2(p.x, p.y, other.x, other.y) <= ((p.splash || 72) + other.radius) ** 2) {
+                  damageEnemy(other, other === ent ? p.dmg : Math.round(p.dmg * 0.65), other === ent && p.isCrit, hitOpts);
+                }
+              }
+            } else if (entType === 'day') damageDayTarget(ent, p.dmg);
+            else if (entType === 'crate') damageWordCrate(ent, p.dmg);
           } else if (p.splash > 0 && entType === 'enemy') {
             for (const other of [...enemies]) {
               if (dist2(p.x, p.y, other.x, other.y) <= (p.splash + other.radius) * (p.splash + other.radius)) {
@@ -3858,6 +4471,17 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
                 hitSet.add(t.id);
                 handleProjectileImpact(t, 'day');
               }
+            } else if (p.kind === 'star_arrow') {
+              if (p.hitIds.has(t.id)) continue;
+              if (dist2(p.x, p.y, t.x, t.y) <= (p.radius + t.radius) * (p.radius + t.radius)) {
+                p.hitIds.add(t.id);
+                handleProjectileImpact(t, 'day');
+                p.pierceLeft -= 1;
+                if (p.pierceLeft <= 0) {
+                  consume = true;
+                  break;
+                }
+              }
             } else if (dist2(p.x, p.y, t.x, t.y) <= (p.radius + t.radius) * (p.radius + t.radius)) {
               handleProjectileImpact(t, 'day');
               consume = true;
@@ -3876,6 +4500,17 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
                 hitSet.add(e.id);
                 handleProjectileImpact(e, 'enemy');
               }
+            } else if (p.kind === 'star_arrow') {
+              if (p.hitIds.has(e.id)) continue;
+              if (dist2(p.x, p.y, e.x, e.y) <= (p.radius + e.radius) * (p.radius + e.radius)) {
+                p.hitIds.add(e.id);
+                handleProjectileImpact(e, 'enemy');
+                p.pierceLeft -= 1;
+                if (p.pierceLeft <= 0) {
+                  consume = true;
+                  break;
+                }
+              }
             } else if (dist2(p.x, p.y, e.x, e.y) <= (p.radius + e.radius) * (p.radius + e.radius)) {
               handleProjectileImpact(e, 'enemy');
               consume = true;
@@ -3893,6 +4528,17 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
               if (dist2(p.x, p.y, c.x, c.y) <= (p.radius + c.radius) * (p.radius + c.radius)) {
                 hitSet.add(c.id);
                 handleProjectileImpact(c, 'crate');
+              }
+            } else if (p.kind === 'star_arrow') {
+              if (p.hitIds.has(c.id)) continue;
+              if (dist2(p.x, p.y, c.x, c.y) <= (p.radius + c.radius) * (p.radius + c.radius)) {
+                p.hitIds.add(c.id);
+                handleProjectileImpact(c, 'crate');
+                p.pierceLeft -= 1;
+                if (p.pierceLeft <= 0) {
+                  consume = true;
+                  break;
+                }
               }
             } else if (dist2(p.x, p.y, c.x, c.y) <= (p.radius + c.radius) * (p.radius + c.radius)) {
               handleProjectileImpact(c, 'crate');
@@ -3925,6 +4571,52 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
               projectiles.splice(i, 1);
               break;
             }
+          }
+        }
+      }
+    }
+
+    // 迫击炮抛物礼花弹更新与落地高爆
+    for (let i = mortarShells.length - 1; i >= 0; i--) {
+      const m = mortarShells[i];
+      m.t += dt;
+      if (m.t >= m.dur) {
+        mortarShells.splice(i, 1);
+        safeActionSfx('mortar_boom');
+        addShake(5);
+        shockwaves.push({
+          x: m.tx,
+          y: m.ty,
+          radius: 16,
+          maxRadius: m.splash,
+          color: m.color || '#EC4899',
+          life: 0.34,
+          maxLife: 0.34,
+        });
+        spawnParticles(m.tx, m.ty, 18, [m.color, '#FACC15', '#38BDF8', '#FFFFFF'], 75, 250, 5.2);
+        for (const e of [...enemies]) {
+          if (e.hp > 0 && dist2(m.tx, m.ty, e.x, e.y) <= (m.splash + e.radius) ** 2) {
+            const extraMult = m.breaker && (e.type === 'shield_brute' || e.type === 'boss') ? 1.8 : 1.0;
+            damageEnemy(e, Math.round(m.dmg * extraMult), extraMult > 1, { fromTower: true });
+          }
+        }
+      }
+    }
+
+    // 烈焰炮地面灼烧圈持续伤害
+    for (let i = burnZones.length - 1; i >= 0; i--) {
+      const bz = burnZones[i];
+      bz.life -= dt;
+      if (bz.life <= 0) {
+        burnZones.splice(i, 1);
+        continue;
+      }
+      bz.tickTimer -= dt;
+      if (bz.tickTimer <= 0) {
+        bz.tickTimer = 0.4;
+        for (const e of [...enemies]) {
+          if (e.hp > 0 && dist2(bz.x, bz.y, e.x, e.y) <= (bz.radius + e.radius) ** 2) {
+            damageEnemy(e, bz.dmg, false, { fromTower: true });
           }
         }
       }
@@ -4051,14 +4743,15 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     if (terrainReady && terrainCanvas && sw > 0 && sh > 0) {
       ctx.drawImage(terrainCanvas, sx, sy, sw, sh, sx, sy, sw, sh);
     } else {
-      ctx.fillStyle = '#0EA5E9';
+      const theme = getActiveTheme();
+      ctx.fillStyle = theme.seaMid || '#0EA5E9';
       ctx.fillRect(0, 0, w, h);
       drawRoundedRectPath(ctx, m, m, w - m * 2, h - m * 2, 175);
-      ctx.fillStyle = '#FDE68A';
+      ctx.fillStyle = theme.beachColor || '#FDE68A';
       ctx.fill();
       const gm = m + 42;
       drawRoundedRectPath(ctx, gm, gm, w - gm * 2, h - gm * 2, 145);
-      ctx.fillStyle = '#7ED957';
+      ctx.fillStyle = theme.fallbackBg || '#8CC978';
       ctx.fill();
     }
 
@@ -4310,7 +5003,10 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     }
 
     // 超载金光圈
-    if (state.towerOverdriveTimer > 0 && (b.type === 'turret' || b.type === 'frost' || b.type === 'windmill')) {
+    if (
+      state.towerOverdriveTimer > 0 &&
+      (b.type === 'turret' || b.type === 'frost' || b.type === 'windmill' || b.type === 'mortar')
+    ) {
       ctx.save();
       ctx.strokeStyle = '#FACC15';
       ctx.lineWidth = 3;
@@ -4320,15 +5016,30 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       ctx.restore();
     }
 
-    const bIdx = b.type === 'wall' ? 1 : b.type === 'turret' ? 2 : b.type === 'frost' ? 3 : 0;
-    const lv3Idx = b.type === 'wall' ? 0 : b.type === 'turret' ? 1 : b.type === 'frost' ? 2 : 0;
-    const img = b.type === 'windmill' ? null : b.level >= 3 ? assets.buildingsLv3[lv3Idx] : assets.buildings[bIdx];
+    // 分层静态底座（墙体继续沿用 bld 城墙精灵，炮塔/冰塔/风车/迫击炮使用分离底座）
+    let baseImg = null;
+    let baseSize = b.level >= 3 ? 88 : 78;
+    if (b.type === 'wall') {
+      baseImg = b.level >= 3 ? assets.buildingsLv3[0] : assets.buildings[1];
+    } else if (b.type === 'turret') {
+      baseImg = b.level >= 3 ? assets.turrets.baseTurretLv3 : assets.turrets.baseTurretLv1;
+      baseSize = 84;
+    } else if (b.type === 'frost') {
+      baseImg = assets.turrets.baseFrost;
+      baseSize = 84;
+    } else if (b.type === 'windmill') {
+      baseImg = assets.turrets.baseWindmill;
+      baseSize = 86;
+    } else if (b.type === 'mortar') {
+      baseImg = assets.turrets.baseMortar;
+      baseSize = 86;
+    }
 
     drawSpriteOrFallback(
-      img,
+      baseImg,
       x,
-      y - 10,
-      b.level >= 3 ? 88 : 78,
+      y - 8,
+      baseSize,
       false,
       (flash) => {
         ctx.fillStyle = flash ? '#FFFFFF' : cfg.accent;
@@ -4340,12 +5051,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
           ctx.stroke();
           ctx.fillStyle = '#FEF3C7';
           ctx.fillRect(-18, -12, 36, 10);
-        } else if (b.type === 'turret') {
-          drawRoundedRectPath(ctx, -24, -18, 48, 42, 12);
-          ctx.fill();
-          ctx.stroke();
         } else if (b.type === 'windmill') {
-          // 阳光风车草绿屋顶小屋塔体
           ctx.fillStyle = flash ? '#FFFFFF' : '#FEF3C7';
           drawRoundedRectPath(ctx, -24, -12, 48, 38, 10);
           ctx.fill();
@@ -4356,10 +5062,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
           ctx.lineTo(0, -34);
           ctx.lineTo(30, -10);
           ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = '#D97706';
-          drawRoundedRectPath(ctx, -9, 6, 18, 20, 4);
           ctx.fill();
           ctx.stroke();
         } else {
@@ -4374,112 +5076,119 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       b.tilt,
     );
 
-    // 防御塔活体上层动画
+    // 独立旋转炮头 / 迫击炮管 / 悬浮冰核 / 风车扇叶
     if (b.type === 'turret') {
-      ctx.save();
-      ctx.translate(x, y - 22);
-      ctx.rotate(b.aimAngle || 0);
+      const headImg =
+        b.level >= 3 && b.branchId === 'spread'
+          ? assets.turrets.headTurretSpread
+          : b.level >= 3 && b.branchId === 'sniper'
+            ? assets.turrets.headTurretSniper
+            : assets.turrets.headTurretLv1;
+      const headSize = b.level >= 3 ? 78 : 72;
       const recoilOff = -(b.recoil || 0) * 7;
+
+      ctx.save();
+      ctx.translate(x, y - 16);
+      ctx.rotate(b.aimAngle || 0);
       ctx.translate(recoilOff, 0);
-
-      // 炮台转盘
-      ctx.fillStyle = b.level >= 3 ? '#FACC15' : '#38BDF8';
-      ctx.strokeStyle = '#1E293B';
-      ctx.lineWidth = 2.8;
-      ctx.beginPath();
-      ctx.arc(0, 0, 14, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      if (b.level >= 3 && b.branchId === 'spread') {
-        // 3 根并行金蓝炮管
-        [-9, 0, 9].forEach((py, idx) => {
-          ctx.fillStyle = idx === 1 ? '#FACC15' : '#0284C7';
-          drawRoundedRectPath(ctx, 4, py - 3.5, 22, 7, 3);
-          ctx.fill();
-          ctx.stroke();
-        });
-      } else if (b.level >= 3 && b.branchId === 'sniper') {
-        // 长棱镜聚能炮管
-        ctx.fillStyle = '#38BDF8';
-        drawRoundedRectPath(ctx, 4, -5, 32, 10, 4);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#FACC15';
-        ctx.beginPath();
-        ctx.arc(34, 0, 5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+      ctx.scale(b.squashX || 1, b.squashY || 1);
+      if (isImgReady(headImg)) {
+        ctx.drawImage(headImg, -headSize * 0.5, -headSize * 0.5, headSize, headSize);
       } else {
-        // 双管水枪炮台
-        [-5, 5].forEach((py) => {
-          ctx.fillStyle = '#F97316';
-          drawRoundedRectPath(ctx, 4, py - 3, 19, 6, 2.5);
-          ctx.fill();
-          ctx.stroke();
-        });
+        ctx.fillStyle = b.level >= 3 ? '#FACC15' : '#38BDF8';
+        ctx.strokeStyle = '#1E293B';
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.arc(0, 0, 14, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#F97316';
+        drawRoundedRectPath(ctx, 4, -5, 22, 10, 3.5);
+        ctx.fill();
+        ctx.stroke();
       }
-
-      // 枪口火花
       if ((b.muzzleFlashTimer || 0) > 0) {
         ctx.fillStyle = '#FEF08A';
         ctx.beginPath();
-        ctx.arc(28, 0, 8, 0, Math.PI * 2);
+        ctx.arc(30, 0, 8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    } else if (b.type === 'mortar') {
+      const headImg = assets.turrets.headMortar;
+      const recoilOff = -(b.recoil || 0) * 6;
+      ctx.save();
+      ctx.translate(x, y - 18);
+      ctx.rotate(b.aimAngle || 0);
+      ctx.translate(recoilOff, 0);
+      ctx.scale(b.squashX || 1, b.squashY || 1);
+      if (isImgReady(headImg)) {
+        const mSize = 76;
+        ctx.drawImage(headImg, -mSize * 0.5, -mSize * 0.5, mSize, mSize);
+      } else {
+        ctx.fillStyle = '#EC4899';
+        ctx.strokeStyle = '#1E293B';
+        ctx.lineWidth = 3;
+        drawRoundedRectPath(ctx, -12, -11, 30, 22, 7);
+        ctx.fill();
+        ctx.stroke();
+      }
+      if ((b.muzzleFlashTimer || 0) > 0) {
+        ctx.fillStyle = '#FB923C';
+        ctx.beginPath();
+        ctx.arc(26, 0, 10, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
     } else if (b.type === 'frost') {
-      // 上下律动旋转的菱形冰晶
       const bob = Math.sin(worldTime * 4 + x) * 5;
+      const coreImg = b.level >= 3 ? assets.turrets.frostCoreLv3 : assets.turrets.frostCoreLv1;
       ctx.save();
-      ctx.translate(x, y - 34 + bob);
+      ctx.translate(x, y - 28 + bob);
       ctx.rotate(Math.sin(worldTime * 2.5 + x) * 0.22);
-      ctx.fillStyle = b.level >= 3 && b.branchId === 'storm' ? '#93C5FD' : '#BAE6FD';
-      ctx.strokeStyle = '#1E293B';
-      ctx.lineWidth = 2.8;
-      ctx.beginPath();
-      ctx.moveTo(0, -16);
-      ctx.lineTo(12, 0);
-      ctx.lineTo(0, 16);
-      ctx.lineTo(-12, 0);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.arc(-3, -4, 3.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    } else if (b.type === 'windmill') {
-      // 平滑旋转的四叶木质大风车扇叶
-      ctx.save();
-      ctx.translate(x, y - 22);
-      ctx.rotate(b.spinAngle || 0);
-      for (let i = 0; i < 4; i++) {
-        ctx.save();
-        ctx.rotate((i * Math.PI) / 2);
-        ctx.fillStyle = '#FEF3C7';
+      if (isImgReady(coreImg)) {
+        const cSize = 54;
+        ctx.drawImage(coreImg, -cSize * 0.5, -cSize * 0.5, cSize, cSize);
+      } else {
+        ctx.fillStyle = b.level >= 3 && b.branchId === 'storm' ? '#93C5FD' : '#BAE6FD';
         ctx.strokeStyle = '#1E293B';
-        ctx.lineWidth = 2.5;
-        drawRoundedRectPath(ctx, -5, -36, 10, 30, 4);
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.moveTo(0, -16);
+        ctx.lineTo(12, 0);
+        ctx.lineTo(0, 16);
+        ctx.lineTo(-12, 0);
+        ctx.closePath();
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = '#F59E0B';
-        ctx.fillRect(-2, -32, 4, 22);
-        ctx.restore();
       }
-      ctx.fillStyle = '#F97316';
-      ctx.strokeStyle = '#1E293B';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(0, 0, 7, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      ctx.restore();
+    } else if (b.type === 'windmill') {
+      const sailsImg = assets.turrets.windmillSails;
+      ctx.save();
+      ctx.translate(x, y - 24);
+      ctx.rotate(b.spinAngle || 0);
+      if (isImgReady(sailsImg)) {
+        const sSize = 82;
+        ctx.drawImage(sailsImg, -sSize * 0.5, -sSize * 0.5, sSize, sSize);
+      } else {
+        for (let i = 0; i < 4; i++) {
+          ctx.save();
+          ctx.rotate((i * Math.PI) / 2);
+          ctx.fillStyle = '#FEF3C7';
+          ctx.strokeStyle = '#1E293B';
+          ctx.lineWidth = 2.5;
+          drawRoundedRectPath(ctx, -5, -36, 10, 30, 4);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
       ctx.restore();
     }
 
     // 防御塔词能弧形条 & 低能休眠提醒
-    if (b.type === 'turret' || b.type === 'frost') {
+    if (isEnergyTower(b)) {
       const maxE = b.maxEnergy || getTowerMaxEnergy();
       const curE = typeof b.energy === 'number' ? b.energy : maxE;
       const eRatio = clamp(curE / maxE, 0, 1);
@@ -4576,21 +5285,78 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
 
     drawShadow(hero.x, hero.y + 18, 22, 9);
 
-    const frameIdx = Math.floor(hero.animTime) % 4;
-    let img = assets.heroAction[0];
-    if (hero.rollTimer > 0) {
-      img = assets.heroAction[3];
-    } else if (hero.actionTimer > 0) {
-      img = hero.actionTimer > 0.22 ? assets.heroAction[1] : assets.heroAction[2];
-    } else if (hero.moving) {
-      img = assets.heroRun[frameIdx];
-    }
-    const flipX = hero.facing < 0;
+    const heroCfg = getHeroConfig();
+    const hSet = assets.heroes[currentHeroId];
+    const dirIdx = typeof hero.dir8 === 'number' ? hero.dir8 : 2;
+    const dir5Map = [
+      ['e', false],
+      ['se', false],
+      ['s', false],
+      ['se', true],
+      ['e', true],
+      ['ne', true],
+      ['n', false],
+      ['ne', false],
+    ];
+    const dir3Map = [
+      ['e', false],
+      ['s', false],
+      ['s', false],
+      ['s', true],
+      ['e', true],
+      ['n', true],
+      ['n', false],
+      ['n', false],
+    ];
+    const [dirKey, flipX] = (heroCfg.dirMode === 'dir5' ? dir5Map : dir3Map)[dirIdx] || ['s', false];
+    const fIdx = hero.moving ? Math.floor(hero.animTime) % 4 : 0;
+    const img = hSet?.dirs?.[dirKey]?.[fIdx] || hSet?.dirs?.s?.[0] || assets.heroRun[fIdx];
 
     // 迈步呼吸弹性律动
-    const strideSx = hero.moving ? 1 + Math.sin(hero.animTime * 2) * 0.05 : 1 + Math.sin(worldTime * 3.5) * 0.025;
+    const strideSx = hero.moving ? 1 + Math.sin(hero.animTime * 2) * 0.055 : 1 + Math.sin(worldTime * 3.5) * 0.025;
     const strideSy = 1 / strideSx;
-    const strideTilt = hero.moving ? Math.sin(hero.animTime * 2) * 0.06 : 0;
+    const strideTilt = hero.moving ? Math.sin(hero.animTime * 2) * 0.055 : 0;
+
+    const weaponCfg = getWeaponConfig();
+    const wpnIdx = Math.max(0, HERO_WEAPONS.findIndex((w) => w.id === currentWeaponId));
+    const wpnImg = assets.weapons[wpnIdx];
+    const aim = hero.aimAngle || 0;
+    const aimBehind = Math.sin(aim) < -0.28;
+    const aimLeft = Math.cos(aim) < 0;
+
+    function drawHeldWeapon() {
+      if (hero.rollTimer > 0) return;
+      const recoilOff = (hero.weaponRecoil || 0) * 7;
+      const swing =
+        hero.actionTimer > 0
+          ? Math.sin((hero.actionTimer / 0.22) * Math.PI) * 0.22
+          : Math.sin(worldTime * 4.5) * 0.04;
+      const hx = hero.x + Math.cos(aim) * (12 - recoilOff);
+      const hy = hero.y - 4 + Math.sin(aim) * (10 - recoilOff);
+      const wSize = weaponCfg.drawSize || 42;
+      const gx = weaponCfg.gripX ?? 0.3;
+      const gy = weaponCfg.gripY ?? 0.52;
+
+      ctx.save();
+      ctx.translate(hx, hy);
+      ctx.rotate(aim + (aimLeft ? -swing : swing));
+      if (aimLeft) ctx.scale(1, -1);
+      if (isImgReady(wpnImg)) {
+        ctx.drawImage(wpnImg, -wSize * gx, -wSize * gy, wSize, wSize);
+      } else {
+        ctx.fillStyle = weaponCfg.color || '#FFC312';
+        ctx.strokeStyle = '#1E293B';
+        ctx.lineWidth = 2.5;
+        drawRoundedRectPath(ctx, -6, -6, 24, 12, 4);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    if (aimBehind) {
+      drawHeldWeapon();
+    }
 
     ctx.save();
     if (hero.invulnTimer > 0 && Math.floor(worldTime * 20) % 2 === 0) {
@@ -4603,7 +5369,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       74,
       flipX,
       (flash) => {
-        ctx.fillStyle = flash ? '#FFFFFF' : '#38BDF8';
+        ctx.fillStyle = flash ? '#FFFFFF' : heroCfg.accent || '#38BDF8';
         ctx.strokeStyle = '#1E293B';
         ctx.lineWidth = 3;
         drawRoundedRectPath(ctx, -18, -14, 36, 36, 14);
@@ -4615,10 +5381,6 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         ctx.arc(0, -22, 16, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = '#F97316';
-        drawRoundedRectPath(ctx, -12, -30, 26, 11, 5);
-        ctx.fill();
-        ctx.stroke();
       },
       hero.flashTimer > 0,
       hero.squashX * strideSx,
@@ -4627,48 +5389,32 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     );
     ctx.restore();
 
+    if (!aimBehind) {
+      drawHeldWeapon();
+    }
+
+    // 泡泡护盾 / 圣盾光环
+    if (hero.shield > 0 || hero.aegisTimer > 0) {
+      ctx.save();
+      const pulse = Math.sin(worldTime * 8) * 2;
+      ctx.strokeStyle = hero.aegisTimer > 0 ? '#FACC15' : '#38BDF8';
+      ctx.fillStyle = hero.aegisTimer > 0 ? 'rgba(250, 204, 21, 0.16)' : 'rgba(56, 189, 248, 0.14)';
+      ctx.lineWidth = hero.aegisTimer > 0 ? 3.5 : 2.2;
+      ctx.beginPath();
+      ctx.arc(hero.x, hero.y - 6, 34 + pulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // 词能狂热状态外圈光环
     if (hero.overloadTimer > 0) {
       ctx.save();
       ctx.strokeStyle = Math.floor(worldTime * 12) % 2 === 0 ? '#FACC15' : '#38BDF8';
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(hero.x, hero.y - 4, 34 + Math.sin(worldTime * 14) * 3, 0, Math.PI * 2);
+      ctx.arc(hero.x, hero.y - 4, 36 + Math.sin(worldTime * 14) * 3, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.restore();
-    }
-
-    // 主角身侧叠加绘制 4 把武器真图精灵（非翻滚时显示，实时跟随 aimAngle 旋转，左瞄垂直镜像防倒拿）
-    if (hero.rollTimer <= 0) {
-      const wpnIdx = Math.max(0, HERO_WEAPONS.findIndex((w) => w.id === currentWeaponId));
-      const wpnImg = assets.weapons[wpnIdx];
-      const aim = hero.aimAngle || 0;
-      const aimLeft = Math.cos(aim) < 0;
-      const recoilOff = (hero.weaponRecoil || 0) * 8;
-      const swing =
-        hero.actionTimer > 0
-          ? Math.sin((hero.actionTimer / 0.22) * Math.PI) * 0.24
-          : Math.sin(worldTime * 4.5) * 0.04;
-      const handDist = 21 - recoilOff;
-      const hx = hero.x + Math.cos(aim) * handDist;
-      const hy = hero.y - 6 + Math.sin(aim) * handDist;
-
-      ctx.save();
-      ctx.translate(hx, hy);
-      ctx.rotate(aim + (aimLeft ? -swing : swing));
-      if (aimLeft) ctx.scale(1, -1);
-      if (isImgReady(wpnImg)) {
-        const wSize = 44;
-        ctx.drawImage(wpnImg, -wSize * 0.34, -wSize * 0.5, wSize, wSize);
-      } else {
-        const weaponCfg = getWeaponConfig();
-        ctx.fillStyle = weaponCfg.color || '#FFC312';
-        ctx.strokeStyle = '#1E293B';
-        ctx.lineWidth = 2.5;
-        drawRoundedRectPath(ctx, -6, -6, 24, 12, 4);
-        ctx.fill();
-        ctx.stroke();
-      }
       ctx.restore();
     }
 
@@ -5043,10 +5789,11 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     if (list.length === 0) return;
     for (const t of list) {
       if (!isInViewport(t.x, t.y, 160)) continue;
-      const text = t.word?.en || '';
+      const text = t.labelText || t.word?.en || '';
       if (!text) continue;
       ctx.save();
-      ctx.font = '800 17px "Nunito", "PingFang SC", sans-serif';
+      const fontSize = text.length > 9 ? 15 : 17;
+      ctx.font = `800 ${fontSize}px "Nunito", "PingFang SC", sans-serif`;
       const tw = Math.max(66, ctx.measureText(text).width + 26);
       const bx = t.x - tw / 2;
       const by = t.y - 78;
@@ -5056,10 +5803,17 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       ctx.fill();
 
       drawRoundedRectPath(ctx, bx, by, tw, 32, 12);
-      ctx.fillStyle = t.stunTimer > 0 ? '#FFE4E6' : state.phase === 'night' ? '#FEF9C3' : '#FFFFFF';
+      ctx.fillStyle =
+        t.stunTimer > 0
+          ? '#FFE4E6'
+          : state.phase === 'night'
+            ? '#FEF9C3'
+            : resolvedQuestionMode === 'phonics'
+              ? '#F5F3FF'
+              : '#FFFFFF';
       ctx.fill();
       ctx.lineWidth = 2.5;
-      ctx.strokeStyle = t.stunTimer > 0 ? '#E11D48' : '#1E293B';
+      ctx.strokeStyle = t.stunTimer > 0 ? '#E11D48' : resolvedQuestionMode === 'phonics' ? '#6D28D9' : '#1E293B';
       ctx.stroke();
 
       ctx.fillStyle = t.stunTimer > 0 ? '#BE123C' : '#0F172A';
@@ -5083,10 +5837,13 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
 
   function drawNightLightingOverlay() {
     if (nightAlpha <= 0.01) return;
+    const theme = getActiveTheme();
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = `rgba(18, 28, 66, ${nightAlpha.toFixed(3)})`;
+    ctx.globalAlpha = clamp(nightAlpha * 1.9, 0, 0.92);
+    ctx.fillStyle = theme.nightTint || 'rgba(18, 28, 66, 0.36)';
     ctx.fillRect(0, 0, viewW, viewH);
+    ctx.globalAlpha = 1;
 
     // 预烘焙 128×128 暖金光晕零 Gradient 分配极速叠绘
     ctx.globalCompositeOperation = 'lighter';
@@ -5145,7 +5902,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       const ay = viewH * 0.5 + dy * scale;
       const ang = Math.atan2(dy, dx);
       const distMeters = Math.max(1, Math.round(Math.hypot(t.x - hero.x, t.y - hero.y) / 30));
-      const letter = (t.word?.en || '?')[0].toUpperCase();
+      const letter = (t.labelText || t.word?.en || '?')[0].toUpperCase();
 
       ctx.save();
       ctx.translate(ax, ay);
@@ -5224,8 +5981,9 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     vpTop = camY - halfH;
     vpBottom = camY + halfH;
 
+    const theme = getActiveTheme();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#0EA5E9';
+    ctx.fillStyle = theme.seaMid || '#0EA5E9';
     ctx.fillRect(0, 0, viewW, viewH);
 
     const sx = shakeMag > 0.1 ? randRange(-shakeMag, shakeMag) : 0;
@@ -5254,6 +6012,27 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       ctx.restore();
     }
 
+    // 烈焰炮地面灼烧余烬圈
+    for (const bz of burnZones) {
+      if (!isInViewport(bz.x, bz.y, bz.radius + 20)) continue;
+      const alpha = clamp(bz.life / (bz.maxLife || 2.5), 0, 1);
+      const pulse = 1 + Math.sin(worldTime * 10 + bz.x) * 0.06;
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.75;
+      ctx.fillStyle = 'rgba(249, 115, 22, 0.32)';
+      ctx.strokeStyle = '#F97316';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(bz.x, bz.y, bz.radius * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.35)';
+      ctx.beginPath();
+      ctx.arc(bz.x, bz.y, bz.radius * 0.52 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     // Y-Sorting 地面实体集合（全部带视口裁剪）
     const drawList = [];
     if (currentMode !== 'blitz') {
@@ -5267,14 +6046,16 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       }
     }
 
+    const propIndices = theme.propIndices || [0, 2, 3];
     for (const dp of decorProps) {
-      if (!isInViewport(dp.x, dp.y, 100)) continue;
+      if (!isInViewport(dp.x, dp.y, 110)) continue;
       drawList.push({
         sortY: dp.y + 18,
         fn: () => {
-          drawShadow(dp.x, dp.y + 18, 22, 8);
-          const img = assets.props[dp.spriteIdx];
-          drawSpriteOrFallback(img, dp.x, dp.y - 6, 62 * dp.scale, false, () => {
+          drawShadow(dp.x, dp.y + 18, 26, 9);
+          const scIdx = propIndices[dp.slotIdx % propIndices.length];
+          const img = assets.scenicProps[scIdx] || assets.props[dp.slotIdx % 4];
+          drawSpriteOrFallback(img, dp.x, dp.y - 10, 84 * dp.scale, false, () => {
             ctx.fillStyle = '#4ADE80';
             ctx.strokeStyle = '#1E293B';
             ctx.lineWidth = 2.5;
@@ -5537,6 +6318,33 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         ctx.beginPath();
         ctx.arc(0, 0, p.radius * 0.38, 0, Math.PI * 2);
         ctx.fill();
+      } else if (p.kind === 'star_arrow') {
+        const ang = Math.atan2(p.vy || 0, p.vx || 1);
+        ctx.translate(p.x, p.y);
+        ctx.rotate(ang);
+        ctx.fillStyle = '#FACC15';
+        ctx.strokeStyle = '#92400E';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(16, 0);
+        ctx.lineTo(-10, -6);
+        ctx.lineTo(-6, 0);
+        ctx.lineTo(-10, 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (p.kind === 'flame_orb') {
+        ctx.fillStyle = '#F97316';
+        ctx.strokeStyle = '#7C2D12';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius + 2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#FEF08A';
+        ctx.beginPath();
+        ctx.arc(p.x - 2, p.y - 2, p.radius * 0.48, 0, Math.PI * 2);
+        ctx.fill();
       } else {
         ctx.fillStyle = p.color;
         ctx.strokeStyle = '#1E293B';
@@ -5550,6 +6358,42 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         ctx.arc(p.x - 2.5, p.y - 2.5, p.radius * 0.34, 0, Math.PI * 2);
         ctx.fill();
       }
+      ctx.restore();
+    }
+
+    // 迫击炮抛物礼花弹 + 落点预警红圈
+    for (const m of mortarShells) {
+      const u = clamp(m.t / (m.dur || 0.6), 0, 1);
+      const gx = m.sx + (m.tx - m.sx) * u;
+      const gy = m.sy + (m.ty - m.sy) * u;
+      const sy = gy - 4 * (m.arcH || 100) * u * (1 - u);
+      if (!isInViewport(gx, gy, 180) && !isInViewport(m.tx, m.ty, 180)) continue;
+
+      ctx.save();
+      ctx.strokeStyle = 'rgba(249, 115, 22, 0.72)';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.arc(m.tx, m.ty, Math.max(12, (m.splash || 90) * u), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+      ctx.beginPath();
+      ctx.ellipse(gx, gy, 10, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = m.color || '#EC4899';
+      ctx.strokeStyle = '#1E293B';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.arc(gx, sy, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FEF08A';
+      ctx.beginPath();
+      ctx.arc(gx - 3, sy - 3, 4, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     }
 
@@ -5583,7 +6427,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       ctx.restore();
     }
 
-    // 视口内轻量氛围粒子（白天 10 片慢飘绿叶，夜晚 14 点柔和闪烁暖金萤火虫，0 渐变分配）
+    // 视口内主题氛围粒子（白天按主题飘绿叶/樱花瓣/星尘，夜晚统一闪烁暖金萤火虫）
     const isNightGlow = nightAlpha >= 0.22;
     const moteLimit = isNightGlow ? 14 : 10;
     const vpW = Math.max(1, vpRight - vpLeft);
@@ -5604,6 +6448,24 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         ctx.fillStyle = '#FACC15';
         ctx.beginPath();
         ctx.arc(mx, my, m.size * 0.72, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (theme.particleType === 'sakura') {
+        ctx.translate(mx, my);
+        ctx.rotate(Math.sin(worldTime * 2.2 + m.phase) * 0.9 + m.phase);
+        ctx.globalAlpha = 0.8;
+        ctx.fillStyle = i % 2 === 0 ? '#F9A8D4' : '#FBCFE8';
+        ctx.strokeStyle = '#BE185D';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, m.size * 1.25, m.size * 0.7, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (theme.particleType === 'stars') {
+        const tw = 0.4 + 0.5 * (0.5 + 0.5 * Math.sin(worldTime * 3.2 + m.phase));
+        ctx.globalAlpha = tw;
+        ctx.fillStyle = i % 2 === 0 ? '#FDE047' : '#C4B5FD';
+        ctx.beginPath();
+        ctx.arc(mx, my, m.size * 0.85, 0, Math.PI * 2);
         ctx.fill();
       } else {
         ctx.translate(mx, my);
@@ -5647,6 +6509,19 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     rafId = requestAnimationFrame(loop);
   }
 
+  function checkSpritesReady() {
+    const heroSpritesLoaded = HERO_ROSTER.every((h) => {
+      const entry = assets.heroes[h.id];
+      if (!entry) return false;
+      return Object.values(entry.dirs).every((frames) => Array.isArray(frames) && frames.length > 0 && frames.every(isImgReady));
+    });
+    const turretEntries = Object.values(assets.turrets);
+    const turretSpritesLoaded = turretEntries.length > 0 && turretEntries.every(isImgReady);
+    const themeTileLoaded = isImgReady(assets.themeTiles[currentThemeId]);
+    const allThemeTilesLoaded = Object.values(assets.themeTiles).length > 0 && Object.values(assets.themeTiles).every(isImgReady);
+    return { heroSpritesLoaded, turretSpritesLoaded, themeTileLoaded, allThemeTilesLoaded };
+  }
+
   function getDebugSnapshot() {
     const boss = enemies.find((e) => e.type === 'boss') || null;
     const reloading = hero.reloadTimer > 0;
@@ -5657,13 +6532,28 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     const avgTowerEnergy = getAvgTowerEnergy();
     const wordProgress = wordDirector?.getProgress?.() || state.wordProgress || null;
     const weaponsSpriteLoaded = assets.weapons.length > 0 && assets.weapons.every(isImgReady);
+    const { heroSpritesLoaded, turretSpritesLoaded, themeTileLoaded, allThemeTilesLoaded } = checkSpritesReady();
+    const turretAngles = pads
+      .filter((p) => p.building)
+      .map((p) => ({
+        padId: p.pad.id,
+        type: p.building.type,
+        aimAngle: Number((p.building.aimAngle || 0).toFixed(3)),
+        spinAngle: Number((p.building.spinAngle || 0).toFixed(3)),
+      }));
 
     return {
       running,
       paused,
       mode: currentMode,
+      heroId: currentHeroId,
+      arenaTheme: currentThemeId,
+      questionStyle: currentQuestionStyle,
+      resolvedQuestionMode,
+      phonicsState: phonicsState ? { ...phonicsState, steps: [...phonicsState.steps] } : null,
       weaponId: currentWeaponId,
       terrainBaked: Boolean(terrainCanvas && terrainReady),
+      bakedThemeId,
       avgFrameMs: Number(avgFrameMs.toFixed(2)),
       ammo: hero.ammo,
       maxAmmo: hero.maxAmmo,
@@ -5674,6 +6564,13 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       wordProgress,
       perkPoolSize: PERK_POOL.length,
       weaponsSpriteLoaded,
+      heroSpritesLoaded,
+      turretSpritesLoaded,
+      themeTileLoaded,
+      allThemeTilesLoaded,
+      turretAngles,
+      mortarShellCount: mortarShells.length,
+      burnZoneCount: burnZones.length,
       activePerks: { ...state.activePerks },
       pendingPerkChoices: state.pendingPerkChoices ? state.pendingPerkChoices.map((c) => ({ ...c })) : null,
       wave: state.wave,
@@ -5698,6 +6595,14 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         y: Math.round(hero.y),
         hp: Math.round(hero.hp),
         maxHp: hero.maxHp,
+        shield: Math.round(hero.shield || 0),
+        maxShield: hero.maxShield || 0,
+        dir8: hero.dir8,
+        facingAngle: Number((hero.facingAngle || 0).toFixed(3)),
+        aimAngle: Number((hero.aimAngle || 0).toFixed(3)),
+        skillCharge: hero.skillCharge || 0,
+        skillCooldown: Number((hero.skillCooldown || 0).toFixed(2)),
+        aegisTimer: Number((hero.aegisTimer || 0).toFixed(2)),
         ammo: hero.ammo,
         maxAmmo: hero.maxAmmo,
         reloading,
@@ -5725,6 +6630,8 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
         y: Math.round(t.y),
         hp: Math.round(t.hp),
         isCorrect: t.isCorrect,
+        stepIndex: t.stepIndex ?? -1,
+        labelText: t.labelText || t.word?.en || '',
         word: t.word?.en || '',
       })),
       enemies: enemies.map((e) => ({
@@ -5773,11 +6680,17 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     const avgTowerEnergy = getAvgTowerEnergy();
     const wordProgress = wordDirector?.getProgress?.() || state.wordProgress || null;
     const weaponsSpriteLoaded = assets.weapons.length > 0 && assets.weapons.every(isImgReady);
+    const { heroSpritesLoaded, turretSpritesLoaded, themeTileLoaded } = checkSpritesReady();
 
     callbacks.onStateChange({
       running,
       paused,
       mode: currentMode,
+      heroId: currentHeroId,
+      arenaTheme: currentThemeId,
+      questionStyle: currentQuestionStyle,
+      resolvedQuestionMode,
+      phonicsState: phonicsState ? { ...phonicsState, steps: [...phonicsState.steps] } : null,
       weaponId: currentWeaponId,
       ammo: hero.ammo,
       maxAmmo: hero.maxAmmo,
@@ -5788,6 +6701,9 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       wordProgress,
       perkPoolSize: PERK_POOL.length,
       weaponsSpriteLoaded,
+      heroSpritesLoaded,
+      turretSpritesLoaded,
+      themeTileLoaded,
       wave: state.wave,
       blitzScore: state.blitzScore,
       kills: state.kills,
@@ -5804,10 +6720,15 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       combo: state.combo,
       maxCombo: state.maxCombo,
       ultCharge: state.ultCharge,
+      skillCharge: hero.skillCharge || 0,
+      skillCooldown: Number((hero.skillCooldown || 0).toFixed(2)),
+      aegisTimer: Number((hero.aegisTimer || 0).toFixed(2)),
       wordsLearnedCount: state.wordsLearnedCount,
       bountyWord: state.bountyWord,
       heroHp: Math.round(hero.hp),
       heroMaxHp: hero.maxHp,
+      heroShield: Math.round(hero.shield || 0),
+      heroMaxShield: hero.maxShield || 0,
       heroDead: hero.isDead,
       heroRespawn: Math.ceil(hero.respawnTimer),
       rollCooldown: hero.rollCooldown,
@@ -5824,11 +6745,23 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     currentDiff = DIFFICULTIES[opts.difficulty] || DIFFICULTIES.standard;
     currentMode = opts.mode === 'endless' || opts.mode === 'blitz' ? opts.mode : 'classic';
     currentWeaponId = WEAPON_MAP.has(opts.weaponId) ? opts.weaponId : 'blaster';
+    currentHeroId = HERO_MAP.has(opts.heroId) ? opts.heroId : 'fish_captain';
+    currentThemeId = THEME_MAP.has(opts.arenaTheme) ? opts.arenaTheme : 'coral';
+    const validStyles = ['mixed', 'choose_word', 'choose_meaning', 'listen', 'phonics'];
+    currentQuestionStyle = validStyles.includes(opts.questionStyle) ? opts.questionStyle : 'mixed';
+    resolvedQuestionMode = 'choose_word';
+    phonicsState = null;
+    questionCycleCount = 0;
 
     notifiedExpandedUnits = new Set();
     wordDirector =
       typeof memory?.createSessionWordDirector === 'function'
-        ? memory.createSessionWordDirector(opts.unitScope || 'all')
+        ? memory.createSessionWordDirector({
+            edition: opts.edition || 'pep',
+            semester: opts.semester || 'g3s1',
+            unitScope: opts.unitScope || 'all',
+            climbTier: opts.climbTier || null,
+          })
         : null;
 
     state.day = 1;
@@ -5863,11 +6796,16 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     base.squashY = 1;
     base.tilt = 0;
 
+    const heroCfg = getHeroConfig();
     hero.x = WORLD_CONFIG.baseX;
     hero.y = currentMode === 'blitz' ? WORLD_CONFIG.baseY : WORLD_CONFIG.baseY + 115;
-    hero.hp = WORLD_CONFIG.heroMaxHp;
-    hero.maxHp = WORLD_CONFIG.heroMaxHp;
+    hero.maxHp = heroCfg.hp || WORLD_CONFIG.heroMaxHp;
+    hero.hp = hero.maxHp;
+    hero.maxShield = heroCfg.shield || 0;
+    hero.shield = hero.maxShield;
     hero.facing = 1;
+    hero.facingAngle = Math.PI * 0.5;
+    hero.dir8 = 2;
     hero.aimAngle = 0;
     hero.fireTimer = 0;
     hero.actionTimer = 0;
@@ -5877,6 +6815,9 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     hero.reloadTimer = 0;
     hero.reloadDuration = getHeroReloadDuration();
     hero.overloadTimer = 0;
+    hero.skillCharge = 3;
+    hero.skillCooldown = 0;
+    hero.aegisTimer = 0;
     hero.isDead = false;
     hero.respawnTimer = 0;
     hero.rollTimer = 0;
@@ -5895,6 +6836,8 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     fishDrones = [];
     lootDrops = [];
     projectiles = [];
+    mortarShells = [];
+    burnZones = [];
     frostTrails = [];
     slashArcs = [];
     shockwaves = [];
@@ -5912,7 +6855,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     waveCtrl.crateTimer = 4.5;
 
     resize();
-    if (!terrainReady) bakeIslandTerrain();
+    if (!terrainReady || bakedThemeId !== currentThemeId) bakeIslandTerrain(currentThemeId);
     camX = hero.x;
     camY = hero.y;
     spawnDayTargetsForBounty();
@@ -5971,7 +6914,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     if (!running || state.phase !== 'day') return false;
     const hasLowEnergyTower = pads.some((slot) => {
       const b = slot.building;
-      if (!b || (b.type !== 'turret' && b.type !== 'frost')) return false;
+      if (!isEnergyTower(b)) return false;
       const maxE = b.maxEnergy || getTowerMaxEnergy();
       const curE = typeof b.energy === 'number' ? b.energy : maxE;
       return curE < maxE * 0.85;
@@ -5982,6 +6925,14 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       return false;
     }
     enterNightPhase();
+    return true;
+  }
+
+  function setArenaTheme(themeId) {
+    if (!THEME_MAP.has(themeId)) return false;
+    currentThemeId = themeId;
+    bakeIslandTerrain(currentThemeId);
+    emitStateChange(true);
     return true;
   }
 
@@ -6047,7 +6998,13 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
 
   function debugHitTarget(kind = 'correct') {
     if (kind === 'correct') {
-      const target = dayTargets.find((t) => t.isCorrect);
+      let target = null;
+      if (resolvedQuestionMode === 'phonics' && phonicsState) {
+        target = dayTargets.find((t) => t.stepIndex === phonicsState.stepIdx);
+      }
+      if (!target) {
+        target = dayTargets.find((t) => t.isCorrect);
+      }
       if (target) {
         damageDayTarget(target, 999);
         return true;
@@ -6134,6 +7091,8 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     demolishActivePad,
     selectPerk,
     triggerRollOrUlt,
+    triggerHeroTacticSkill,
+    setArenaTheme,
     speakCurrentWord,
     getDebugSnapshot,
     debugForcePhase,

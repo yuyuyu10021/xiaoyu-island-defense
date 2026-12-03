@@ -1,13 +1,16 @@
 /**
- * 《小鱼岛守卫战 · Word Knight》v3.0 UI 壳层与引擎编排主入口 (纯 ESM)
- * - Switch 亮色阳光暖云大厅（3 模式 × 4 手绘武器 × 学科单元难度）
- * - 100dvh 战斗舞台 + 磨砂 HUD（弹药匣/炮塔词能/活水词库进度）+ 20 肉鸽词条三选一 + Lv3 分支进化 + 15 分钟护眼提醒
+ * 《小鱼岛守卫战 · Word Knight》v4.0 UI 壳层与引擎编排主入口 (纯 ESM)
+ * - 4 位 8 方向无武器干员 + 8 把手绘分离武器 + 3 套绘本海岛主题
+ * - 人教 PEP（851 词）+ 剑桥 Join In（1,456 词）双教材 3–6 年级 + 进阶爬坡 + 5 种出题样式
+ * - 100dvh 战斗舞台 + 分离旋转炮塔/迫击炮/风车 + [C] 战术技 + 20 肉鸽词条三选一 + Lv3 分支进化
  * - 全端响应式：桌面 1280×800 / iPad 1024×768 / 手机横屏 844×390 / 手机竖屏 390×844
  * - 全局调试钩子 window.__xiaoyuDebug
  */
 
 import {
-  SUBJECT_PACKS,
+  ARENA_THEMES,
+  HERO_ROSTER,
+  QUESTION_STYLES,
   DIFFICULTIES,
   BUILDINGS,
   WORLD_CONFIG,
@@ -18,14 +21,19 @@ import {
 import {
   loadProfile,
   saveProfile,
+  getEditions,
+  getSemesters,
+  getClimbTiers,
   getUnits,
   getWordById,
   pickBountyWord,
   pickDistractors,
+  buildPhonicsChallenge,
   recordReview,
   getWrongWords,
   removeWrongWord,
   clearWrongWords,
+  getEditionSummary,
   recordRunSummary,
   getStats,
   getTrickyParts,
@@ -38,14 +46,19 @@ import { createGameEngine } from './engine.js';
 const memoryBridge = {
   loadProfile,
   saveProfile,
+  getEditions,
+  getSemesters,
+  getClimbTiers,
   getUnits,
   getWordById,
   pickBountyWord,
   pickDistractors,
+  buildPhonicsChallenge,
   recordReview,
   getWrongWords,
   removeWrongWord,
   clearWrongWords,
+  getEditionSummary,
   recordRunSummary,
   getStats,
   getTrickyParts,
@@ -58,6 +71,9 @@ const WOOD_ICO_HTML =
 const PERK_MAP = new Map(PERK_POOL.map((p) => [p.id, p]));
 const MODE_MAP = new Map(GAME_MODES.map((m) => [m.id, m]));
 const WEAPON_MAP = new Map(HERO_WEAPONS.map((w) => [w.id, w]));
+const HERO_MAP = new Map(HERO_ROSTER.map((h) => [h.id, h]));
+const THEME_MAP = new Map(ARENA_THEMES.map((t) => [t.id, t]));
+const QSTYLE_MAP = new Map(QUESTION_STYLES.map((q) => [q.id, q]));
 
 function createEl(tag, className, text) {
   const el = document.createElement(tag);
@@ -112,16 +128,29 @@ function bootApp() {
     statBlitz: document.getElementById('stat-blitz'),
     btnLobbyMute: document.getElementById('btn-lobby-mute'),
     btnLobbyBgm: document.getElementById('btn-lobby-bgm'),
+    heroCurriculumTag: document.getElementById('hero-curriculum-tag'),
+    heroThemeTag: document.getElementById('hero-theme-tag'),
     heroModeTag: document.getElementById('hero-mode-tag'),
+    heroPreviewCanvas: document.getElementById('hero-preview-canvas'),
+    heroPortraitImg: document.getElementById('hero-portrait-img'),
     heroWeaponBadge: document.getElementById('hero-weapon-badge'),
     heroWeaponThumb: document.getElementById('hero-weapon-thumb'),
     heroLoadoutTxt: document.getElementById('hero-loadout-txt'),
     heroLoadoutDesc: document.getElementById('hero-loadout-desc'),
+    heroPassiveTag: document.getElementById('hero-passive-tag'),
+    heroPassiveDesc: document.getElementById('hero-passive-desc'),
+    heroSkillTag: document.getElementById('hero-skill-tag'),
+    heroSkillDesc: document.getElementById('hero-skill-desc'),
     modeSelector: document.getElementById('mode-selector'),
+    heroSelector: document.getElementById('hero-selector'),
     weaponSelector: document.getElementById('weapon-selector'),
-    subjectPacks: document.getElementById('subject-packs'),
+    themeSelector: document.getElementById('theme-selector'),
+    editionTabs: document.getElementById('edition-tabs'),
+    semesterTabs: document.getElementById('semester-tabs'),
+    wordbookStats: document.getElementById('wordbook-stats'),
     unitSelector: document.getElementById('unit-selector'),
     unitWordSummary: document.getElementById('unit-word-summary'),
+    questionStyleSelector: document.getElementById('question-style-selector'),
     difficultySelector: document.getElementById('difficulty-selector'),
     btnOpenWrong: document.getElementById('btn-open-wrong'),
     lobbyWrongBadge: document.getElementById('lobby-wrong-badge'),
@@ -138,6 +167,7 @@ function bootApp() {
     hudHeroItem: document.getElementById('hud-hero-item'),
     hudHeroBar: document.getElementById('hud-hero-bar'),
     hudHeroTxt: document.getElementById('hud-hero-txt'),
+    hudHeroShield: document.getElementById('hud-hero-shield'),
     hudWoodPill: document.getElementById('hud-wood-pill'),
     hudWood: document.getElementById('hud-wood'),
     hudCrystalPill: document.getElementById('hud-crystal-pill'),
@@ -148,13 +178,19 @@ function bootApp() {
     hudCombo: document.getElementById('hud-combo'),
     hudAmmoPill: document.getElementById('hud-ammo-pill'),
     hudTowerEnergyPill: document.getElementById('hud-tower-energy-pill'),
+    btnTacticSkill: document.getElementById('btn-tactic-skill'),
+    hudSkillIco: document.getElementById('hud-skill-ico'),
+    hudSkillTxt: document.getElementById('hud-skill-txt'),
     hudWordProgress: document.getElementById('hud-word-progress'),
 
     hudBountyPanel: document.getElementById('hud-bounty-panel'),
+    bountyModeTag: document.getElementById('bounty-mode-tag'),
+    bountyPrefix: document.getElementById('bounty-prefix'),
     bountyZh: document.getElementById('bounty-zh'),
     bountyEmoji: document.getElementById('bounty-emoji'),
     bountyPhonetic: document.getElementById('bounty-phonetic'),
     bountyComboTag: document.getElementById('bounty-combo-tag'),
+    phonicsSlots: document.getElementById('phonics-slots'),
     btnSpeakWord: document.getElementById('btn-speak-word'),
     wrongFeedbackBanner: document.getElementById('wrong-feedback-banner'),
     wrongFeedbackText: document.getElementById('wrong-feedback-text'),
@@ -209,6 +245,9 @@ function bootApp() {
     btnTouchBuild: document.getElementById('btn-touch-build'),
     touchBuildLbl: document.getElementById('touch-build-lbl'),
     btnTouchSpeak: document.getElementById('btn-touch-speak'),
+    btnTouchSkill: document.getElementById('btn-touch-skill'),
+    touchSkillIco: document.getElementById('touch-skill-ico'),
+    touchSkillLbl: document.getElementById('touch-skill-lbl'),
 
     // 弹窗
     modalWrong: document.getElementById('modal-wrong'),
@@ -239,18 +278,30 @@ function bootApp() {
   const profile = loadProfile();
   const appState = {
     gameMode: MODE_MAP.has(profile.gameMode) ? profile.gameMode : 'classic',
+    heroId: HERO_MAP.has(profile.heroId) ? profile.heroId : 'fish_captain',
     weaponId: WEAPON_MAP.has(profile.weaponId) ? profile.weaponId : 'blaster',
-    subjectId: 'en-g3',
+    arenaTheme: THEME_MAP.has(profile.arenaTheme) ? profile.arenaTheme : 'coral',
+    edition: profile.edition === 'joinin' ? 'joinin' : 'pep',
+    semester: profile.semester || 'g3s1',
+    climbTier:
+      profile.climbTier && typeof profile.climbTier === 'object'
+        ? { pep: Number(profile.climbTier.pep) || 0, joinin: Number(profile.climbTier.joinin) || 0 }
+        : { pep: 0, joinin: 0 },
     unitScope: profile.unitScope || 'all',
+    questionStyle: QSTYLE_MAP.has(profile.questionStyle) ? profile.questionStyle : 'mixed',
     difficulty: DIFFICULTIES[profile.difficulty] ? profile.difficulty : 'standard',
     currentBountyWord: null,
+    currentBountyMode: 'choose_word',
+    currentPhonics: null,
     activePad: null,
     activeBranchIds: null,
     perkChoices: [],
     lastPerkStripSig: '',
     hudState: {
       mode: MODE_MAP.has(profile.gameMode) ? profile.gameMode : 'classic',
+      heroId: HERO_MAP.has(profile.heroId) ? profile.heroId : 'fish_captain',
       weaponId: WEAPON_MAP.has(profile.weaponId) ? profile.weaponId : 'blaster',
+      arenaTheme: THEME_MAP.has(profile.arenaTheme) ? profile.arenaTheme : 'coral',
       day: 1,
       wave: 1,
       totalDays: WORLD_CONFIG.totalDays,
@@ -261,6 +312,11 @@ function bootApp() {
       cratesCount: 0,
       ammo: 18,
       maxAmmo: 18,
+      heroShield: 0,
+      heroMaxShield: 0,
+      skillCharge: 3,
+      skillCooldown: 0,
+      aegisTimer: 0,
       towerEnergy: 100,
       towerEnergyMax: 100,
       wordProgress: null,
@@ -291,8 +347,14 @@ function bootApp() {
   function persistPrefs() {
     const latest = loadProfile();
     latest.gameMode = appState.gameMode;
+    latest.heroId = appState.heroId;
     latest.weaponId = appState.weaponId;
+    latest.arenaTheme = appState.arenaTheme;
+    latest.edition = appState.edition;
+    latest.semester = appState.semester;
+    latest.climbTier = { ...appState.climbTier };
     latest.unitScope = appState.unitScope;
+    latest.questionStyle = appState.questionStyle;
     latest.difficulty = appState.difficulty;
     latest.soundMuted = audio.isMuted();
     latest.bgmOn = audio.isBgmOn();
@@ -337,11 +399,133 @@ function bootApp() {
     renderModeSelector(stats);
   }
 
+  // 大厅 8 方向活体干员 + 武器旋转预览缓存
+  const previewAssets = { heroes: {}, weapons: {} };
+  for (const h of HERO_ROSTER) {
+    const dirs = h.dirMode === 'dir5' ? ['s', 'se', 'e', 'ne', 'n'] : ['s', 'e', 'n'];
+    const map = {};
+    for (const d of dirs) {
+      map[d] = [1, 2, 3, 4].map((idx) => {
+        const img = new Image();
+        img.src = `${h.spriteDir}/${d}-${idx}.png`;
+        return img;
+      });
+    }
+    previewAssets.heroes[h.id] = map;
+  }
+  for (const w of HERO_WEAPONS) {
+    const img = new Image();
+    img.src = w.sprite || 'assets/sprites/weapons/wpn-1.png';
+    previewAssets.weapons[w.id] = img;
+  }
+
+  let previewRafId = 0;
+  function renderHeroPreviewFrame(nowMs) {
+    const c = els.heroPreviewCanvas;
+    if (c && !appState.inPlay) {
+      const pctx = c.getContext?.('2d');
+      if (pctx) {
+        const w = c.width;
+        const h = c.height;
+        const cx = w * 0.5;
+        const cy = h * 0.56;
+        const t = (nowMs || 0) * 0.001;
+        const heroObj = HERO_MAP.get(appState.heroId) || HERO_ROSTER[0];
+        const wpnObj = WEAPON_MAP.get(appState.weaponId) || HERO_WEAPONS[0];
+        const dirCycle = [2, 1, 0, 7, 6, 5, 4, 3];
+        const cycleIdx = Math.floor(t / 0.72) % dirCycle.length;
+        const dir8 = dirCycle[cycleIdx];
+        const dir5Map = [
+          ['e', false],
+          ['se', false],
+          ['s', false],
+          ['se', true],
+          ['e', true],
+          ['ne', true],
+          ['n', false],
+          ['ne', false],
+        ];
+        const dir3Map = [
+          ['e', false],
+          ['s', false],
+          ['s', false],
+          ['s', true],
+          ['e', true],
+          ['n', true],
+          ['n', false],
+          ['n', false],
+        ];
+        const [dirKey, flipX] = (heroObj.dirMode === 'dir5' ? dir5Map : dir3Map)[dir8] || ['s', false];
+        const fIdx = Math.floor(t * 7.2) % 4;
+        const heroImg = previewAssets.heroes[heroObj.id]?.[dirKey]?.[fIdx];
+        const wpnImg = previewAssets.weapons[wpnObj.id];
+        const aimAngle = dir8 * (Math.PI / 4) + Math.sin(t * 3) * 0.14;
+        const aimBehind = Math.sin(aimAngle) < -0.28;
+        const aimLeft = Math.cos(aimAngle) < 0;
+
+        pctx.clearRect(0, 0, w, h);
+
+        // 地面投影
+        pctx.fillStyle = 'rgba(30, 41, 59, 0.18)';
+        pctx.beginPath();
+        pctx.ellipse(cx, cy + 44, 34, 11, 0, 0, Math.PI * 2);
+        pctx.fill();
+
+        const drawWeaponPreview = () => {
+          if (!wpnImg || !wpnImg.complete || wpnImg.naturalWidth <= 0) return;
+          const wSize = (wpnObj.drawSize || 42) * 1.45;
+          const gx = wpnObj.gripX ?? 0.3;
+          const gy = wpnObj.gripY ?? 0.52;
+          const hx = cx + Math.cos(aimAngle) * 18;
+          const hy = cy - 4 + Math.sin(aimAngle) * 14;
+          pctx.save();
+          pctx.translate(hx, hy);
+          pctx.rotate(aimAngle);
+          if (aimLeft) pctx.scale(1, -1);
+          pctx.drawImage(wpnImg, -wSize * gx, -wSize * gy, wSize, wSize);
+          pctx.restore();
+        };
+
+        if (aimBehind) drawWeaponPreview();
+
+        const stride = 1 + Math.sin(t * 14.4) * 0.04;
+        pctx.save();
+        pctx.translate(cx, cy - 8 + Math.abs(Math.sin(t * 7.2)) * -4);
+        pctx.scale((flipX ? -1 : 1) * stride, 1 / stride);
+        if (heroImg && heroImg.complete && heroImg.naturalWidth > 0) {
+          pctx.drawImage(heroImg, -56, -56, 112, 112);
+        }
+        pctx.restore();
+
+        if (!aimBehind) drawWeaponPreview();
+      }
+    }
+    previewRafId = requestAnimationFrame(renderHeroPreviewFrame);
+  }
+  if (typeof requestAnimationFrame === 'function' && els.heroPreviewCanvas) {
+    previewRafId = requestAnimationFrame(renderHeroPreviewFrame);
+  }
+
   function syncHeroLoadoutPreview() {
     const modeObj = MODE_MAP.get(appState.gameMode) || GAME_MODES[0];
+    const heroObj = HERO_MAP.get(appState.heroId) || HERO_ROSTER[0];
     const weaponObj = WEAPON_MAP.get(appState.weaponId) || HERO_WEAPONS[0];
+    const themeObj = THEME_MAP.get(appState.arenaTheme) || ARENA_THEMES[0];
+    const edObj = getEditions().find((e) => e.id === appState.edition) || getEditions()[0];
+    const edSummary = getEditionSummary(appState.edition, 'all');
+
+    if (els.heroCurriculumTag) {
+      els.heroCurriculumTag.textContent = `${edObj?.name || '人教 PEP'} · ${edSummary.total} 词`;
+    }
+    if (els.heroThemeTag) {
+      els.heroThemeTag.textContent = `${themeObj.icon} ${themeObj.name}`;
+    }
     if (els.heroModeTag) {
       els.heroModeTag.textContent = `${modeObj.icon} ${modeObj.name}`;
+    }
+    if (els.heroPortraitImg) {
+      els.heroPortraitImg.src = heroObj.portrait;
+      els.heroPortraitImg.alt = heroObj.name;
     }
     if (els.heroWeaponThumb) {
       els.heroWeaponThumb.src = weaponObj.sprite || 'assets/sprites/weapons/wpn-1.png';
@@ -354,10 +538,22 @@ function bootApp() {
       );
     }
     if (els.heroLoadoutTxt) {
-      els.heroLoadoutTxt.textContent = `${modeObj.icon} ${modeObj.name} × ${weaponObj.icon} ${weaponObj.name}`;
+      els.heroLoadoutTxt.textContent = `${heroObj.icon} ${heroObj.name} × ${weaponObj.icon} ${weaponObj.name}`;
+    }
+    if (els.heroPassiveTag) {
+      els.heroPassiveTag.textContent = `被动 · ${heroObj.passiveName}`;
+    }
+    if (els.heroPassiveDesc) {
+      els.heroPassiveDesc.textContent = heroObj.passiveDesc;
+    }
+    if (els.heroSkillTag) {
+      els.heroSkillTag.textContent = `${heroObj.skillIcon} [C] ${heroObj.skillName}`;
+    }
+    if (els.heroSkillDesc) {
+      els.heroSkillDesc.textContent = heroObj.skillDesc;
     }
     if (els.heroLoadoutDesc) {
-      els.heroLoadoutDesc.textContent = `${weaponObj.desc} · ${modeObj.desc}`;
+      els.heroLoadoutDesc.textContent = `${weaponObj.desc} · ${themeObj.desc}`;
     }
   }
 
@@ -477,50 +673,208 @@ function bootApp() {
     return true;
   }
 
-  function renderSubjectPacks() {
-    if (!els.subjectPacks) return;
-    els.subjectPacks.innerHTML = '';
-    for (const pack of SUBJECT_PACKS) {
-      const btn = createEl('button', 'subject-card');
+  function renderHeroSelector() {
+    if (!els.heroSelector) return;
+    els.heroSelector.innerHTML = '';
+    for (const h of HERO_ROSTER) {
+      const btn = createEl('button', 'hero-select-card');
       btn.type = 'button';
-      if (pack.ready) {
-        btn.classList.add('is-ready');
-        if (appState.subjectId === pack.id) btn.classList.add('active');
-      } else {
-        btn.classList.add('is-locked');
-      }
+      btn.dataset.heroId = h.id;
+      btn.title = `${h.passiveName}：${h.passiveDesc}\n[C] ${h.skillName}：${h.skillDesc}`;
+      btn.classList.toggle('active', appState.heroId === h.id);
       btn.setAttribute('role', 'radio');
-      btn.setAttribute('aria-checked', String(appState.subjectId === pack.id));
+      btn.setAttribute('aria-checked', String(appState.heroId === h.id));
 
-      const top = createEl('div', 'subject-top');
-      const shortGrade = pack.id === 'en-g3' ? '三年级' : pack.grade.replace(/（.*?）/g, '');
-      top.appendChild(createEl('span', 'subject-name', `${pack.subject} · ${shortGrade}`));
-      top.appendChild(createEl('span', 'subject-badge', pack.badge));
-      btn.appendChild(top);
-      btn.appendChild(createEl('span', 'subject-grade', pack.label));
+      const thumb = createEl('img', 'hero-select-thumb');
+      thumb.src = h.portrait;
+      thumb.alt = h.name;
+      thumb.width = 40;
+      thumb.height = 40;
+      btn.appendChild(thumb);
+
+      const meta = createEl('div', 'hero-select-meta');
+      meta.appendChild(createEl('span', 'hero-select-name', `${h.icon} ${h.name}`));
+      meta.appendChild(createEl('span', 'hero-select-sub', `${h.title} · ❤️${h.hp}${h.shield ? ` 🛡️${h.shield}` : ''}`));
+      btn.appendChild(meta);
 
       btn.addEventListener('click', () => {
         audio.unlock?.();
         audio.playSfx?.('click');
-        if (!pack.ready) {
-          btn.animate(
-            [{ transform: 'translateX(-3px)' }, { transform: 'translateX(3px)' }, { transform: 'translateX(0)' }],
-            { duration: 220 }
-          );
-          return;
-        }
-        appState.subjectId = pack.id;
-        renderSubjectPacks();
+        selectHero(h.id);
       });
 
-      els.subjectPacks.appendChild(btn);
+      els.heroSelector.appendChild(btn);
+    }
+  }
+
+  function selectHero(heroId) {
+    if (!HERO_MAP.has(heroId)) return false;
+    appState.heroId = heroId;
+    persistPrefs();
+    renderHeroSelector();
+    syncHeroLoadoutPreview();
+    return true;
+  }
+
+  function renderThemeSelector() {
+    if (!els.themeSelector) return;
+    els.themeSelector.innerHTML = '';
+    for (const th of ARENA_THEMES) {
+      const btn = createEl('button', 'theme-select-card');
+      btn.type = 'button';
+      btn.dataset.themeId = th.id;
+      btn.title = th.desc;
+      btn.classList.toggle('active', appState.arenaTheme === th.id);
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', String(appState.arenaTheme === th.id));
+
+      const sw = createEl('img', 'theme-swatch');
+      sw.src = th.bgTile;
+      sw.alt = th.name;
+      sw.width = 34;
+      sw.height = 34;
+      btn.appendChild(sw);
+
+      const meta = createEl('div', 'theme-select-meta');
+      meta.appendChild(createEl('span', 'theme-select-name', `${th.icon} ${th.name}`));
+      meta.appendChild(createEl('span', 'theme-select-desc', th.desc));
+      btn.appendChild(meta);
+
+      btn.addEventListener('click', () => {
+        audio.unlock?.();
+        audio.playSfx?.('click');
+        selectTheme(th.id);
+      });
+
+      els.themeSelector.appendChild(btn);
+    }
+  }
+
+  function selectTheme(themeId) {
+    if (!THEME_MAP.has(themeId)) return false;
+    appState.arenaTheme = themeId;
+    persistPrefs();
+    renderThemeSelector();
+    syncHeroLoadoutPreview();
+    return true;
+  }
+
+  function selectEdition(editionId) {
+    if (editionId !== 'pep' && editionId !== 'joinin') return false;
+    appState.edition = editionId;
+    appState.unitScope = 'all';
+    persistPrefs();
+    renderEditionAndSemesterSelectors();
+    renderUnitSelector();
+    syncHeroLoadoutPreview();
+    return true;
+  }
+
+  function selectSemester(semId) {
+    appState.semester = semId || 'all';
+    appState.unitScope = 'all';
+    persistPrefs();
+    renderEditionAndSemesterSelectors();
+    renderUnitSelector();
+    syncHeroLoadoutPreview();
+    return true;
+  }
+
+  function renderEditionAndSemesterSelectors() {
+    if (els.editionTabs) {
+      els.editionTabs.innerHTML = '';
+      for (const ed of getEditions()) {
+        const sum = getEditionSummary(ed.id, 'all');
+        const btn = createEl('button', 'edition-tab');
+        btn.type = 'button';
+        btn.dataset.editionId = ed.id;
+        btn.classList.toggle('active', appState.edition === ed.id);
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-selected', String(appState.edition === ed.id));
+        btn.appendChild(createEl('span', 'edition-name', `📘 ${ed.name} (${sum.total}词)`));
+        btn.appendChild(createEl('span', 'edition-tag', ed.regionTag || '全8册'));
+        btn.addEventListener('click', () => {
+          audio.unlock?.();
+          audio.playSfx?.('click');
+          selectEdition(ed.id);
+        });
+        els.editionTabs.appendChild(btn);
+      }
+    }
+
+    if (els.semesterTabs) {
+      els.semesterTabs.innerHTML = '';
+      const items = [
+        { id: 'all', label: '全8册', cls: '' },
+        ...getSemesters().map((s) => ({ id: s.id, label: s.short, cls: '' })),
+        { id: 'climb', label: '🏔️ 爬坡阶梯', cls: 'is-climb' },
+        { id: 'wrong', label: '🎯 错词专练', cls: 'is-wrong' },
+      ];
+      for (const item of items) {
+        const btn = createEl('button', `semester-pill ${item.cls}`.trim(), item.label);
+        btn.type = 'button';
+        btn.dataset.semesterId = item.id;
+        btn.classList.toggle('active', appState.semester === item.id);
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-selected', String(appState.semester === item.id));
+        btn.addEventListener('click', () => {
+          audio.unlock?.();
+          audio.playSfx?.('click');
+          selectSemester(item.id);
+        });
+        els.semesterTabs.appendChild(btn);
+      }
+    }
+
+    if (els.wordbookStats) {
+      const sum = getEditionSummary(appState.edition, appState.semester);
+      els.wordbookStats.textContent = `当前范围 ${sum.total} 词 · 已学 ${sum.learned} · 待复习 ${sum.due} · 错词 ${sum.wrong}`;
     }
   }
 
   function renderUnitSelector() {
     if (!els.unitSelector) return;
     els.unitSelector.innerHTML = '';
-    const units = getUnits();
+
+    if (appState.semester === 'climb') {
+      const tiers = getClimbTiers();
+      const curTierIdx = appState.climbTier[appState.edition] || 0;
+      tiers.forEach((tierObj, idx) => {
+        const btn = createEl('button', 'unit-chip');
+        btn.type = 'button';
+        btn.dataset.climbTier = String(idx);
+        btn.classList.toggle('active', curTierIdx === idx);
+        btn.appendChild(createEl('span', '', tierObj.title));
+        btn.appendChild(createEl('span', 'unit-chip-sub', tierObj.short));
+        btn.addEventListener('click', () => {
+          audio.unlock?.();
+          audio.playSfx?.('click');
+          appState.climbTier[appState.edition] = idx;
+          appState.unitScope = 'all';
+          persistPrefs();
+          renderEditionAndSemesterSelectors();
+          renderUnitSelector();
+        });
+        els.unitSelector.appendChild(btn);
+      });
+      if (els.unitWordSummary) {
+        const activeTier = tiers[curTierIdx] || tiers[0];
+        els.unitWordSummary.textContent = `爬坡模式：${activeTier.title}（${activeTier.modeHint}）`;
+      }
+      return;
+    }
+
+    if (appState.semester === 'wrong') {
+      const wrongList = getWrongWords(appState.edition);
+      const chip = createEl('span', 'unit-chip active', `🎯 本教材待巩固错词 ${wrongList.length} 个（零错词自动回退全册）`);
+      els.unitSelector.appendChild(chip);
+      if (els.unitWordSummary) {
+        els.unitWordSummary.textContent = `已选：错词专练（${wrongList.length}词）`;
+      }
+      return;
+    }
+
+    const units = getUnits(appState.edition, appState.semester);
 
     const makeChip = (id, label, sub, wordCount) => {
       const btn = createEl('button', 'unit-chip');
@@ -562,6 +916,39 @@ function bootApp() {
     if (els.unitWordSummary) {
       els.unitWordSummary.textContent = `已选：${activeText}`;
     }
+  }
+
+  function renderQuestionStyleSelector() {
+    if (!els.questionStyleSelector) return;
+    els.questionStyleSelector.innerHTML = '';
+    for (const qs of QUESTION_STYLES) {
+      const btn = createEl('button', 'qstyle-card');
+      btn.type = 'button';
+      btn.dataset.qstyleId = qs.id;
+      btn.title = qs.desc;
+      btn.classList.toggle('active', appState.questionStyle === qs.id);
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', String(appState.questionStyle === qs.id));
+
+      btn.appendChild(createEl('span', 'qstyle-title', `${qs.icon} ${qs.name}`));
+      btn.appendChild(createEl('span', 'qstyle-sub', qs.badge));
+
+      btn.addEventListener('click', () => {
+        audio.unlock?.();
+        audio.playSfx?.('click');
+        selectQuestionStyle(qs.id);
+      });
+
+      els.questionStyleSelector.appendChild(btn);
+    }
+  }
+
+  function selectQuestionStyle(styleId) {
+    if (!QSTYLE_MAP.has(styleId)) return false;
+    appState.questionStyle = styleId;
+    persistPrefs();
+    renderQuestionStyleSelector();
+    return true;
   }
 
   function renderDifficultySelector() {
@@ -759,6 +1146,7 @@ function bootApp() {
       { type: 'turret', key: '2' },
       { type: 'frost', key: '3' },
       { type: 'windmill', key: '4' },
+      { type: 'mortar', key: '5' },
     ];
     for (const slot of order) {
       const cfg = BUILDINGS[slot.type];
@@ -1021,6 +1409,12 @@ function bootApp() {
     if (els.hudHeroTxt) {
       els.hudHeroTxt.textContent = hudState.heroDead ? '复活中' : `${heroHp}`;
     }
+    if (els.hudHeroShield) {
+      const shield = Math.max(0, Math.round(Number(hudState.heroShield ?? 0)));
+      const aegis = Number(hudState.aegisTimer || 0) > 0;
+      els.hudHeroShield.classList.toggle('hidden', shield <= 0 && !aegis);
+      els.hudHeroShield.textContent = aegis ? '🫧无敌' : `🛡️${shield}`;
+    }
 
     if (els.hudWood) els.hudWood.textContent = String(Math.floor(Number(hudState.wood ?? 0)));
     if (els.hudCrystal) els.hudCrystal.textContent = String(Math.floor(Number(hudState.crystal ?? 0)));
@@ -1035,7 +1429,7 @@ function bootApp() {
       els.bountyComboTag.textContent = `🔥 ${combo}连击`;
     }
 
-    // 左卡：实时弹匣 & 炮塔词能胶囊
+    // 左卡：实时弹匣 & 炮塔词能 & 干员战术技胶囊
     const weaponObj = WEAPON_MAP.get(hudState.weaponId || appState.weaponId) || HERO_WEAPONS[0];
     const maxAmmo = Math.max(1, Math.round(Number(hudState.maxAmmo ?? weaponObj.magSize ?? 18)));
     const ammo = Math.max(0, Math.round(Number(hudState.ammo ?? maxAmmo)));
@@ -1044,7 +1438,9 @@ function bootApp() {
     );
     const isUnlimited = Boolean(
       hudState.unlimitedAmmo ??
-        (Number(hudState.unlimitedAmmoTimer || 0) > 0 || Number(hudState.wordOverloadTimer || 0) > 0)
+        (Number(hudState.overloadTimer || 0) > 0 ||
+          Number(hudState.unlimitedAmmoTimer || 0) > 0 ||
+          Number(hudState.wordOverloadTimer || 0) > 0)
     );
     if (els.hudAmmoPill) {
       els.hudAmmoPill.classList.toggle('is-reloading', isReloading && !isUnlimited);
@@ -1062,8 +1458,9 @@ function bootApp() {
       els.hudTowerEnergyPill.classList.toggle('hidden', mode === 'blitz');
       if (mode !== 'blitz') {
         let energyPct = 100;
-        if (Number.isFinite(Number(hudState.towerEnergyPct))) {
-          energyPct = Math.round(Number(hudState.towerEnergyPct));
+        const rawEnergy = hudState.avgTowerEnergy ?? hudState.towerEnergyPct;
+        if (Number.isFinite(Number(rawEnergy))) {
+          energyPct = Math.round(Number(rawEnergy));
         } else if (hudState.towerEnergy && typeof hudState.towerEnergy === 'object') {
           const val = Number(hudState.towerEnergy.value ?? hudState.towerEnergy.current ?? 100);
           const mx = Math.max(
@@ -1083,6 +1480,29 @@ function bootApp() {
         energyPct = Math.max(0, Math.min(100, energyPct));
         els.hudTowerEnergyPill.textContent = `⚡ 词能 ${energyPct}%`;
         els.hudTowerEnergyPill.classList.toggle('is-low', energyPct < 30);
+      }
+    }
+
+    const activeHeroObj = HERO_MAP.get(hudState.heroId || appState.heroId) || HERO_ROSTER[0];
+    const skillCharge = Math.max(0, Math.min(3, Math.floor(Number(hudState.skillCharge ?? 0))));
+    const skillCd = Number(hudState.skillCooldown ?? 0);
+    const skillReady = skillCharge >= 3 && skillCd <= 0.05;
+    if (els.btnTacticSkill) {
+      els.btnTacticSkill.classList.toggle('is-ready', skillReady);
+      if (els.hudSkillIco) els.hudSkillIco.textContent = activeHeroObj.skillIcon || '🌀';
+      if (els.hudSkillTxt) {
+        els.hudSkillTxt.textContent = skillCd > 0.1
+          ? `冷却 ${Math.ceil(skillCd)}s`
+          : skillReady
+            ? `${activeHeroObj.skillName} [C]`
+            : `战术技 ${skillCharge}/3`;
+      }
+    }
+    if (els.btnTouchSkill) {
+      els.btnTouchSkill.classList.toggle('is-ready', skillReady);
+      if (els.touchSkillIco) els.touchSkillIco.textContent = activeHeroObj.skillIcon || '🌀';
+      if (els.touchSkillLbl) {
+        els.touchSkillLbl.textContent = skillCd > 0.1 ? `${Math.ceil(skillCd)}s` : skillReady ? '技能' : `${skillCharge}/3`;
       }
     }
 
@@ -1129,11 +1549,12 @@ function bootApp() {
 
       const cratesCount = Number(hudState.cratesCount ?? 0);
       const crateWord = hudState.bountyWord || appState.currentBountyWord;
+      const crateMode = hudState.resolvedQuestionMode || appState.currentBountyMode || 'choose_word';
       const showCrate = cratesCount > 0 && Boolean(crateWord);
       if (els.nightCrateBanner) {
         els.nightCrateBanner.classList.toggle('hidden', !showCrate);
         if (showCrate && els.nightCrateZh) {
-          els.nightCrateZh.textContent = `${crateWord.zh || crateWord.en || ''} ${crateWord.emoji || ''}`.trim();
+          els.nightCrateZh.textContent = formatNightCratePrompt(crateWord, crateMode);
         }
       }
 
@@ -1190,19 +1611,99 @@ function bootApp() {
     syncJoystickThumb();
   }
 
-  function handleBountyChange(word) {
+  function formatNightCratePrompt(word, qMode = 'choose_word') {
+    if (!word) return '';
+    if (qMode === 'choose_meaning') {
+      return `选中文：${word.en || ''}${word.phonetic ? ` ${word.phonetic}` : ''}`;
+    }
+    if (qMode === 'listen') {
+      return '🎧 盲听找宝箱 · 点我听音';
+    }
+    return `找：${word.zh || word.en || ''} ${word.emoji || ''}`.trim();
+  }
+
+  function handleBountyChange(payload) {
+    const word = payload && payload.word ? payload.word : payload;
+    const qMode = payload?.mode || 'choose_word';
+    const phonics = payload?.phonics || null;
+
     appState.currentBountyWord = word || null;
+    appState.currentBountyMode = qMode;
+    appState.currentPhonics = phonics;
     if (!word) return;
-    if (els.bountyZh) els.bountyZh.textContent = word.zh || word.en || '';
-    if (els.bountyEmoji) els.bountyEmoji.textContent = word.emoji || '✨';
-    if (els.bountyPhonetic) els.bountyPhonetic.textContent = word.phonetic || '';
+
+    if (els.bountyModeTag) {
+      els.bountyModeTag.classList.remove('is-listen', 'is-phonics');
+      if (qMode === 'choose_meaning') {
+        els.bountyModeTag.textContent = '看词选义';
+      } else if (qMode === 'listen') {
+        els.bountyModeTag.textContent = '🎧 听音辨词 +35%';
+        els.bountyModeTag.classList.add('is-listen');
+      } else if (qMode === 'phonics') {
+        els.bountyModeTag.textContent = '🧩 音节拼读';
+        els.bountyModeTag.classList.add('is-phonics');
+      } else {
+        els.bountyModeTag.textContent = '看义选词';
+      }
+    }
+
+    if (qMode === 'choose_meaning') {
+      if (els.bountyPrefix) els.bountyPrefix.textContent = '选中文：';
+      if (els.bountyZh) els.bountyZh.textContent = word.en || '';
+      if (els.bountyEmoji) els.bountyEmoji.textContent = '🔤';
+      if (els.bountyPhonetic) els.bountyPhonetic.textContent = word.phonetic || '';
+    } else if (qMode === 'listen') {
+      if (els.bountyPrefix) els.bountyPrefix.textContent = '盲听：';
+      if (els.bountyZh) els.bountyZh.textContent = '🎧 听语音找单词';
+      if (els.bountyEmoji) els.bountyEmoji.textContent = '👂';
+      if (els.bountyPhonetic) els.bountyPhonetic.textContent = '';
+    } else if (qMode === 'phonics') {
+      if (els.bountyPrefix) els.bountyPrefix.textContent = '拼读：';
+      if (els.bountyZh) els.bountyZh.textContent = word.zh || word.en || '';
+      if (els.bountyEmoji) els.bountyEmoji.textContent = word.emoji || '🧩';
+      if (els.bountyPhonetic) els.bountyPhonetic.textContent = word.phonetic || '';
+    } else {
+      if (els.bountyPrefix) els.bountyPrefix.textContent = '找：';
+      if (els.bountyZh) els.bountyZh.textContent = word.zh || word.en || '';
+      if (els.bountyEmoji) els.bountyEmoji.textContent = word.emoji || '✨';
+      if (els.bountyPhonetic) els.bountyPhonetic.textContent = word.phonetic || '';
+    }
+
+    if (els.phonicsSlots) {
+      if (qMode === 'phonics' && phonics && Array.isArray(phonics.steps)) {
+        els.phonicsSlots.innerHTML = '';
+        phonics.steps.forEach((syl, idx) => {
+          const slot = createEl('span', 'phonics-slot');
+          const maskLen = Math.max(2, String(syl || '').length);
+          if (idx < phonics.stepIdx) {
+            slot.classList.add('is-done');
+            slot.textContent = `✓ ${syl}`;
+          } else if (idx === phonics.stepIdx) {
+            slot.classList.add('is-current');
+            if ((phonics.stepMisses || 0) >= 1 && syl.length >= 2) {
+              slot.textContent = `💡 ${syl[0]}${'_'.repeat(syl.length - 1)}`;
+            } else {
+              slot.textContent = `❓ ${'_'.repeat(maskLen)}`;
+            }
+          } else {
+            slot.textContent = '_'.repeat(maskLen);
+          }
+          els.phonicsSlots.appendChild(slot);
+        });
+        els.phonicsSlots.classList.remove('hidden');
+      } else {
+        els.phonicsSlots.innerHTML = '';
+        els.phonicsSlots.classList.add('hidden');
+      }
+    }
+
     if (els.nightCrateZh) {
-      els.nightCrateZh.textContent = `${word.zh || word.en || ''} ${word.emoji || ''}`.trim();
+      els.nightCrateZh.textContent = formatNightCratePrompt(word, qMode);
     }
     if (els.wrongFeedbackBanner) els.wrongFeedbackBanner.classList.add('hidden');
   }
 
-  function handleWrongFeedback({ targetWord, expectedWord } = {}) {
+  function handleWrongFeedback({ targetWord, targetLabel, expectedWord, mode, stepIdx } = {}) {
     const expected = expectedWord || appState.currentBountyWord;
     if (expected?.id && !appState.sessionWrongIds.includes(expected.id)) {
       appState.sessionWrongIds.push(expected.id);
@@ -1210,11 +1711,21 @@ function bootApp() {
     if (!els.wrongFeedbackBanner || !els.wrongFeedbackText) return;
     if (!expected) return;
 
-    const targetHtml = targetWord
-      ? `点到 <b>${escapeHtml(targetWord.en)}</b>（${escapeHtml(targetWord.zh)}），`
-      : '';
-    const trickyWordHtml = renderTrickyWordHtml(expected.en, expected.tricky);
-    els.wrongFeedbackText.innerHTML = `${targetHtml}我们要找的是 ${trickyWordHtml}（${escapeHtml(expected.zh)}）`;
+    let feedbackHtml = '';
+    if (mode === 'phonics') {
+      feedbackHtml = `点到干扰音节 <b>${escapeHtml(targetLabel || '')}</b>，请听发音拼「${escapeHtml(expected.zh)}」的第 ${(stepIdx ?? 0) + 1} 段！`;
+    } else if (mode === 'choose_meaning') {
+      feedbackHtml = `点到 <b>${escapeHtml(targetLabel || targetWord?.zh || '')}</b>，<b>${escapeHtml(expected.en)}</b> 的意思是「${escapeHtml(expected.zh)}」`;
+    } else if (mode === 'listen') {
+      feedbackHtml = `点到 <b>${escapeHtml(targetWord?.en || '')}</b>，再听一遍发音（提示：${escapeHtml(expected.zh)}）`;
+    } else {
+      const targetHtml = targetWord
+        ? `点到 <b>${escapeHtml(targetWord.en)}</b>（${escapeHtml(targetWord.zh)}），`
+        : '';
+      const trickyWordHtml = renderTrickyWordHtml(expected.en, expected.tricky);
+      feedbackHtml = `${targetHtml}我们要找的是 ${trickyWordHtml}（${escapeHtml(expected.zh)}）`;
+    }
+    els.wrongFeedbackText.innerHTML = feedbackHtml;
     els.wrongFeedbackBanner.classList.remove('hidden');
 
     clearTimeout(appState.wrongFeedbackTimer);
@@ -1239,11 +1750,14 @@ function bootApp() {
     const summary = recordRunSummary({
       victory,
       mode,
+      edition: appState.edition,
+      semester: appState.semester,
       dayReached: result.day ?? appState.hudState.day ?? 1,
       waveReached,
       blitzScore,
       kills: killsCount,
       wordsCollected: wordsCount,
+      wrongCount: appState.sessionWrongIds.length,
       wrongWordIds: appState.sessionWrongIds,
       stars: computedStars,
     });
@@ -1358,6 +1872,7 @@ function bootApp() {
       inputManager = createInputManager(els.canvas, {
         fire: els.btnTouchAttack,
         roll: els.btnTouchRoll,
+        skill: els.btnTouchSkill,
         build: els.btnTouchBuild,
         speak: els.btnTouchSpeak,
       });
@@ -1421,15 +1936,32 @@ function bootApp() {
     appState.prevEnemyCount = 0;
     appState.prevPhase = 'day';
     appState.hudState.mode = appState.gameMode;
+    appState.hudState.heroId = appState.heroId;
     appState.hudState.weaponId = appState.weaponId;
+    appState.hudState.arenaTheme = appState.arenaTheme;
+    const initHero = HERO_MAP.get(appState.heroId) || HERO_ROSTER[0];
     const initWeapon = WEAPON_MAP.get(appState.weaponId) || HERO_WEAPONS[0];
     appState.hudState.ammo = initWeapon.magSize || 18;
     appState.hudState.maxAmmo = initWeapon.magSize || 18;
+    appState.hudState.heroShield = initHero.shield || 0;
+    appState.hudState.heroMaxShield = initHero.shield || 0;
+    appState.hudState.skillCharge = 3;
+    appState.hudState.skillCooldown = 0;
+    appState.hudState.aegisTimer = 0;
     appState.hudState.towerEnergy = 100;
     appState.hudState.towerEnergyMax = 100;
     appState.hudState.wordProgress = null;
     appState.hudState.activePerks = {};
     renderPerksStrip({});
+    if (els.hudHeroShield) {
+      els.hudHeroShield.classList.toggle('hidden', !initHero.shield);
+      els.hudHeroShield.textContent = `🛡️${initHero.shield || 0}`;
+    }
+    if (els.btnTacticSkill) {
+      els.btnTacticSkill.classList.add('is-ready');
+      if (els.hudSkillIco) els.hudSkillIco.textContent = initHero.skillIcon || '🌀';
+      if (els.hudSkillTxt) els.hudSkillTxt.textContent = `${initHero.skillName} [C]`;
+    }
     if (els.hudAmmoPill) {
       els.hudAmmoPill.className = 'res-pill res-ammo';
       els.hudAmmoPill.textContent = `💧 ${appState.hudState.ammo}/${appState.hudState.maxAmmo}`;
@@ -1455,11 +1987,16 @@ function bootApp() {
     requestAnimationFrame(() => {
       engine?.resize?.();
       engine?.start?.({
-        subjectId: appState.subjectId,
+        edition: appState.edition,
+        semester: appState.semester,
+        climbTier: appState.climbTier[appState.edition] || 0,
         unitScope: appState.unitScope,
+        questionStyle: appState.questionStyle,
         difficulty: appState.difficulty,
         mode: appState.gameMode,
         gameMode: appState.gameMode,
+        heroId: appState.heroId,
+        arenaTheme: appState.arenaTheme,
         weaponId: appState.weaponId,
       });
     });
@@ -1538,6 +2075,10 @@ function bootApp() {
 
     els.btnSpeakWord?.addEventListener('click', triggerSpeakBounty);
     els.btnNightCrateSpeak?.addEventListener('click', triggerSpeakBounty);
+    els.btnTacticSkill?.addEventListener('click', () => {
+      audio.unlock?.();
+      engine?.triggerHeroTacticSkill?.();
+    });
 
     els.btnPadUpgrade?.addEventListener('click', () => {
       audio.unlock?.();
@@ -1622,6 +2163,10 @@ function bootApp() {
           if (appState.activePad && !appState.activePad.building) {
             engine?.buildAtActivePad?.('windmill');
           }
+        } else if (e.code === 'Digit5' || e.code === 'Numpad5' || keyLower === '5') {
+          if (appState.activePad && !appState.activePad.building) {
+            engine?.buildAtActivePad?.('mortar');
+          }
         }
       },
       true
@@ -1667,6 +2212,14 @@ function bootApp() {
     getMemoryStats() {
       return getStats();
     },
+    getWordbookSummary() {
+      return {
+        edition: appState.edition,
+        semester: appState.semester,
+        pep: getEditionSummary('pep', 'all'),
+        joinin: getEditionSummary('joinin', 'all'),
+      };
+    },
     forcePhase(day, phase) {
       return engine?.debugForcePhase?.(day, phase);
     },
@@ -1688,8 +2241,33 @@ function bootApp() {
     selectMode(modeId) {
       return selectMode(modeId);
     },
+    selectHero(heroId) {
+      return selectHero(heroId);
+    },
     selectWeapon(weaponId) {
       return selectWeapon(weaponId);
+    },
+    selectTheme(themeId) {
+      const ok = selectTheme(themeId);
+      if (ok && appState.inPlay) {
+        engine?.setArenaTheme?.(themeId);
+      }
+      return ok;
+    },
+    selectEdition(editionId) {
+      return selectEdition(editionId);
+    },
+    selectSemester(semId) {
+      return selectSemester(semId);
+    },
+    selectQuestionStyle(styleId) {
+      return selectQuestionStyle(styleId);
+    },
+    triggerSkill() {
+      return engine?.triggerHeroTacticSkill?.() ?? false;
+    },
+    step(dt) {
+      return engine?.debugStep?.(dt);
     },
     triggerPerkChoice() {
       if (typeof engine?.debugTriggerPerkChoice === 'function') {
@@ -1714,9 +2292,12 @@ function bootApp() {
 
   // 首屏初始化
   renderModeSelector();
+  renderHeroSelector();
   renderWeaponSelector();
-  renderSubjectPacks();
+  renderThemeSelector();
+  renderEditionAndSemesterSelectors();
   renderUnitSelector();
+  renderQuestionStyleSelector();
   renderDifficultySelector();
   renderBuildOptionsMarkup();
   syncHeroLoadoutPreview();

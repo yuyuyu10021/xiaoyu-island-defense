@@ -15,7 +15,9 @@ const __dirname = path.dirname(__filename);
 
 const MODULES = [
   { rel: 'vendor/ts-fsrs/index.mjs', varName: '__tsFsrs' },
-  { rel: 'data/words_g3.js', varName: '__wordsG3' },
+  { rel: 'data/words_pep.js', varName: '__wordsPep' },
+  { rel: 'data/words_joinin.js', varName: '__wordsJoinin' },
+  { rel: 'data/wordbooks.js', varName: '__wordbooks' },
   { rel: 'data/word_audio_map.js', varName: '__wordAudioMap' },
   { rel: 'data/catalog.js', varName: '__catalog' },
   { rel: 'js/memory.js', varName: '__memory' },

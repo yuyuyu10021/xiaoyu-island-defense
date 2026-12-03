@@ -18,7 +18,7 @@
             <img src="assets/sprites/hero/avatar.png" alt="小鱼头像" class="brand-avatar">
           </div>
           <div class="brand-titles">
-            <div class="brand-pill">WORD KNIGHT · v3.0 活水进化</div>
+            <div class="brand-pill">WORD KNIGHT · v4.0 绘本双词库</div>
             <h1 class="brand-title">小鱼岛守卫战</h1>
           </div>
         </div>
@@ -67,35 +67,48 @@
 
       <main class="lobby-main">
         <div class="lobby-grid">
-          <!-- 左侧：小鱼主角英雄展示卡 -->
+          <!-- 左侧：干员 8 方向动画展示舞台 -->
           <aside class="hero-card switch-card">
             <div class="hero-stage-banner">
-              <span class="hero-tag">PEP 三年级全册 · 135 词真音</span>
+              <span id="hero-curriculum-tag" class="hero-tag">人教 PEP · 851 词真音</span>
+              <span id="hero-theme-tag" class="hero-theme-tag">🌴 珊瑚港湾</span>
               <span id="hero-mode-tag" class="hero-mode-tag">🏝️ 经典守岛</span>
             </div>
 
             <div class="hero-portrait-wrap">
               <div class="hero-halo" aria-hidden="true"></div>
-              <img src="assets/sprites/hero/portrait.png" alt="小鱼彩墨勇者立绘" class="hero-portrait">
+              <canvas id="hero-preview-canvas" class="hero-preview-canvas" width="188" height="188" aria-label="干员八方向行走与武器挂载预览"></canvas>
+              <img id="hero-portrait-img" src="assets/sprites/heroes/fish_captain/portrait.png" alt="守岛干员立绘" class="hero-portrait-mini">
               <div id="hero-weapon-badge" class="hero-weapon-badge" title="当前出战武器">
                 <img id="hero-weapon-thumb" src="assets/sprites/weapons/wpn-1.png" alt="彩墨连发枪" class="hero-weapon-thumb">
               </div>
               <div id="hero-loadout-pill" class="hero-loadout-pill">
-                <span id="hero-loadout-txt">🏝️ 经典守岛 × 🔫 彩墨连发枪</span>
+                <span id="hero-loadout-txt">🐠 小鱼队长 × 🔫 彩墨连发枪</span>
+              </div>
+            </div>
+
+            <div id="hero-skills-box" class="hero-skills-box">
+              <div class="hero-skill-row">
+                <span id="hero-passive-tag" class="skill-pill is-passive">被动 · 连击疾风</span>
+                <span id="hero-passive-desc" class="skill-desc">≥3连击后攻速 +15%、移动速度 +10%</span>
+              </div>
+              <div class="hero-skill-row">
+                <span id="hero-skill-tag" class="skill-pill is-active">🌀 [C] 彩墨风暴</span>
+                <span id="hero-skill-desc" class="skill-desc">向四周发射 16 枚彩虹星弹并瞬间满弹 + 2秒护身闪避</span>
               </div>
             </div>
 
             <div class="hero-mantra">
               <span class="mantra-badge">出战口诀</span>
-              <p id="hero-loadout-desc" class="mantra-text">白天砍词收木晶造风车 → 夜晚进化炮塔抢宝箱 → 三选一肉鸽叠满爽感！</p>
+              <p id="hero-loadout-desc" class="mantra-text">8方向走位防身 → 砍对词给炮塔迫击炮充能 → 找对3词按[C]放大招！</p>
             </div>
 
             <div class="controls-guide" aria-label="操作按键提示">
               <div class="guide-item"><kbd>WASD</kbd><span>移动走位</span></div>
               <div class="guide-item"><kbd>Space</kbd><span>武器攻击</span></div>
-              <div class="guide-item"><kbd>Shift</kbd><span>翻滚 / 大招</span></div>
-              <div class="guide-item"><kbd>1-4</kbd><span>墙/塔/冰/风车</span></div>
-              <div class="guide-item"><kbd>E/Q/X</kbd><span>进化 / 拆除</span></div>
+              <div class="guide-item"><kbd>Shift</kbd><span>翻滚/大招</span></div>
+              <div class="guide-item"><kbd>C</kbd><span>干员战术技</span></div>
+              <div class="guide-item"><kbd>1-5</kbd><span>墙/塔/冰/风车/炮</span></div>
               <div class="guide-item"><kbd>R</kbd><span>听单词发音</span></div>
             </div>
           </aside>
@@ -111,37 +124,60 @@
               <div id="mode-selector" class="mode-grid" role="radiogroup" aria-label="玩法模式"></div>
             </div>
 
-            <!-- 2. 初始武器选择器 -->
+            <!-- 2. 守岛干员选择器 -->
             <div class="config-block">
               <div class="block-head">
-                <h2 class="block-title">2. 选择初始武器</h2>
-                <span class="block-hint">搭配局内三选一词条流派</span>
+                <h2 class="block-title">2. 选择守岛干员（4位）</h2>
+                <span class="block-hint">每位拥有专属被动与 [C] 战术技</span>
               </div>
-              <div id="weapon-selector" class="weapon-grid" role="radiogroup" aria-label="初始武器"></div>
+              <div id="hero-selector" class="hero-grid" role="radiogroup" aria-label="守岛干员"></div>
             </div>
 
-            <!-- 3. 学科 / 年级拓展栏 -->
+            <!-- 3. 初始武器选择器 -->
             <div class="config-block">
               <div class="block-head">
-                <h2 class="block-title">3. 选择学科与词库包</h2>
-                <span class="block-hint">全科扩展架构已就绪</span>
+                <h2 class="block-title">3. 选择出战武器（8把）</h2>
+                <span class="block-hint">手绘分离武器 · 随瞄准角度自由挥动</span>
               </div>
-              <div id="subject-packs" class="subject-grid" role="radiogroup" aria-label="学科年级词库"></div>
+              <div id="weapon-selector" class="weapon-grid" role="radiogroup" aria-label="出战武器"></div>
             </div>
 
-            <!-- 4. 单元范围选择 -->
+            <!-- 4. 海岛主题场景选择器 -->
             <div class="config-block">
               <div class="block-head">
-                <h2 class="block-title">4. 选择挑战单元</h2>
-                <span id="unit-word-summary" class="block-hint">已选：全部 135 词</span>
+                <h2 class="block-title">4. 选择海岛场景（3套）</h2>
+                <span class="block-hint">无缝暖色手绘地面与氛围粒子</span>
+              </div>
+              <div id="theme-selector" class="theme-grid" role="radiogroup" aria-label="海岛主题场景"></div>
+            </div>
+
+            <!-- 5. 双教材词库与单元选择 -->
+            <div class="config-block">
+              <div class="block-head">
+                <h2 class="block-title">5. 教材版本 · 册次与挑战单元</h2>
+                <span id="wordbook-stats" class="block-hint">已学 0 / 待复习 0 / 错词 0</span>
+              </div>
+              <div id="edition-tabs" class="edition-tabs" role="tablist" aria-label="教材版本"></div>
+              <div id="semester-tabs" class="semester-tabs" role="tablist" aria-label="册次与爬坡模式"></div>
+              <div class="unit-summary-row">
+                <span id="unit-word-summary" class="block-hint">已选：全部单元</span>
               </div>
               <div id="unit-selector" class="unit-chips" role="radiogroup" aria-label="单元范围"></div>
             </div>
 
-            <!-- 5. 难度三档 -->
+            <!-- 6. 出题样式选择 -->
             <div class="config-block">
               <div class="block-head">
-                <h2 class="block-title">5. 选择守卫难度</h2>
+                <h2 class="block-title">6. 选择出题样式</h2>
+                <span class="block-hint">英中互选 / 听音盲打+35% / 音节拼读</span>
+              </div>
+              <div id="question-style-selector" class="qstyle-grid" role="radiogroup" aria-label="出题样式"></div>
+            </div>
+
+            <!-- 7. 难度三档 -->
+            <div class="config-block">
+              <div class="block-head">
+                <h2 class="block-title">7. 选择守卫难度</h2>
                 <span class="block-hint">难度影响怪潮强度与星币倍率</span>
               </div>
               <div id="difficulty-selector" class="difficulty-grid" role="radiogroup" aria-label="守卫难度"></div>
@@ -190,12 +226,13 @@
               </div>
               <span id="hud-base-txt" class="bar-val">600</span>
             </div>
-            <div id="hud-hero-item" class="hud-bar-item" title="小鱼主角血量">
+            <div id="hud-hero-item" class="hud-bar-item" title="小鱼主角血量与护盾">
               <span class="bar-label">❤️</span>
               <div class="bar-track">
                 <div id="hud-hero-bar" class="bar-fill bar-hero" style="width: 100%"></div>
               </div>
               <span id="hud-hero-txt" class="bar-val">120</span>
+              <span id="hud-hero-shield" class="bar-shield hidden">🛡️0</span>
             </div>
           </div>
           <div class="hud-res-row">
@@ -214,6 +251,10 @@
           <div class="hud-combat-row">
             <span id="hud-ammo-pill" class="res-pill res-ammo" title="当前武器弹匣（找对词瞬间满弹）">💧 18/18</span>
             <span id="hud-tower-energy-pill" class="res-pill res-energy" title="炮塔词能（找对词充能，低于30%橙红警示）">⚡ 词能 100%</span>
+            <button id="btn-tactic-skill" class="res-pill res-skill is-ready" type="button" title="找对3词充能，按 [C] 或点击释放干员战术技">
+              <span id="hud-skill-ico">🌀</span>
+              <span id="hud-skill-txt">战术技 [C]</span>
+            </button>
           </div>
         </div>
 
@@ -224,7 +265,8 @@
             <div id="hud-bounty-panel" class="bounty-panel">
               <div class="bounty-main-row">
                 <div class="bounty-word-info">
-                  <span class="bounty-prefix">找：</span>
+                  <span id="bounty-mode-tag" class="bounty-mode-tag">看义选词</span>
+                  <span id="bounty-prefix" class="bounty-prefix">找：</span>
                   <strong id="bounty-zh" class="bounty-zh">准备中</strong>
                   <span id="bounty-emoji" class="bounty-emoji" aria-hidden="true">✨</span>
                   <span id="bounty-phonetic" class="bounty-phonetic"></span>
@@ -238,6 +280,7 @@
                   </button>
                 </div>
               </div>
+              <div id="phonics-slots" class="phonics-slots hidden" aria-label="音节拼读进度槽"></div>
               <!-- 打错词温柔提示条 -->
               <div id="wrong-feedback-banner" class="wrong-feedback-banner hidden" role="status">
                 <span class="wrong-fb-ico" aria-hidden="true">💡</span>
@@ -253,7 +296,7 @@
               </div>
               <div id="night-crate-banner" class="night-crate-banner hidden">
                 <button id="btn-night-crate-speak" class="night-crate-btn" type="button" aria-label="听夜间宝箱单词发音">
-                  <span>🎁 抢单词宝箱：找 <strong id="night-crate-zh"></strong></span>
+                  <span>🎁 抢单词宝箱：<strong id="night-crate-zh"></strong></span>
                   <span class="crate-speak-tag">🔊 听发音</span>
                 </button>
               </div>
@@ -304,7 +347,7 @@
           <span id="build-pad-status" class="build-pad-status">空基座 · 可建造</span>
         </div>
 
-        <!-- 空基座：4 个建造卡 -->
+        <!-- 空基座：5 个建造卡 -->
         <div id="build-options" class="build-options"></div>
 
         <!-- 已有建筑：状态与常规升级 / Lv3 分支进化 / 修复 / 拆除 -->
@@ -352,6 +395,10 @@
         </div>
 
         <div class="touch-action-fan">
+          <button id="btn-touch-skill" class="touch-btn touch-btn-skill is-ready" type="button" aria-label="释放干员战术技">
+            <span id="touch-skill-ico" class="t-ico">🌀</span>
+            <span id="touch-skill-lbl" class="t-lbl">技能</span>
+          </button>
           <button id="btn-touch-speak" class="touch-btn touch-btn-speak" type="button" aria-label="听单词发音">
             <span class="t-ico">🔊</span>
             <span class="t-lbl">读词</span>

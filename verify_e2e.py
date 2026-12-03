@@ -20,7 +20,7 @@ from playwright.sync_api import Browser, Page, sync_playwright
 
 EDGE_PATH = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 PROJECT_DIR = Path(__file__).resolve().parent
-SHOTS_DIR = PROJECT_DIR / "verify_shots"
+SHOTS_DIR = PROJECT_DIR / "_verify_v4"
 
 
 def attach_error_listeners(page: Page, bucket: dict[str, list[str]]) -> None:
@@ -150,42 +150,56 @@ def run_file_scenario(browser: Browser) -> dict[str, Any]:
 
     file_url = (PROJECT_DIR / "index.html").resolve().as_uri()
     page.goto(file_url, wait_until="load")
-    page.wait_for_timeout(450)
+    page.wait_for_timeout(550)
 
     audio_map_size = page.evaluate("() => window.__xiaoyuDebug?.getWordAudioMapSize?.() || 0")
+    wb_summary = page.evaluate("() => window.__xiaoyuDebug?.getWordbookSummary?.() || {}")
     portrait_ok = page.evaluate(
         """() => {
-            const img = document.querySelector('.hero-portrait');
-            return Boolean(img && img.complete && img.naturalWidth > 0);
+            const img = document.getElementById('hero-portrait-img') || document.querySelector('.hero-portrait-mini');
+            const cvs = document.getElementById('hero-preview-canvas');
+            return Boolean(img && img.complete && img.naturalWidth > 0 && cvs && cvs.width > 0);
         }"""
     )
     overflow = check_no_horizontal_overflow(page)
 
     page.click("#btn-start-game")
-    page.wait_for_timeout(550)
+    page.wait_for_timeout(750)
 
     play_active = page.evaluate("() => document.getElementById('screen-play')?.classList.contains('active')")
     snap = page.evaluate("() => window.__xiaoyuDebug?.getSnapshot?.() || null")
     terrain_baked = bool(snap.get("terrainBaked") is True) if isinstance(snap, dict) else False
+    sprites_ok = bool(
+        isinstance(snap, dict)
+        and snap.get("heroSpritesLoaded")
+        and snap.get("weaponsSpriteLoaded")
+        and snap.get("turretSpritesLoaded")
+        and snap.get("allThemeTilesLoaded")
+    )
 
     context.close()
     passed = (
-        audio_map_size == 133
+        audio_map_size >= 1622
+        and (wb_summary.get("pep", {}).get("total", 0) == 851)
+        and (wb_summary.get("joinin", {}).get("total", 0) == 1456)
         and portrait_ok
         and overflow["ok"]
         and bool(play_active)
         and snap is not None
         and terrain_baked
+        and sprites_ok
         and not has_any_errors(bucket)
     )
     return {
         "name": "1_file_protocol_1280x800",
         "passed": passed,
         "wordAudioMapSize": audio_map_size,
+        "wordbookSummary": wb_summary,
         "portraitLoaded": portrait_ok,
         "overflow": overflow,
         "playActive": play_active,
         "terrainBaked": terrain_baked,
+        "spritesOk": sprites_ok,
         "phase": snap.get("phase") if isinstance(snap, dict) else None,
         "errors": bucket,
     }
@@ -206,32 +220,58 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
     )
 
     page.goto(url, wait_until="networkidle")
-    page.wait_for_timeout(350)
+    page.wait_for_timeout(450)
     lobby_overflow = check_no_horizontal_overflow(page)
     lobby_cards = page.evaluate(
         """() => {
             const thumbs = Array.from(document.querySelectorAll('#weapon-selector .weapon-card .weapon-thumb'));
-            const weaponThumbsLoaded = thumbs.length === 4 && thumbs.every((img) => img.complete && img.naturalWidth > 0);
+            const weaponThumbsLoaded = thumbs.length === 8 && thumbs.every((img) => img.complete && img.naturalWidth > 0);
+            const heroThumbs = Array.from(document.querySelectorAll('#hero-selector .hero-select-card .hero-select-thumb'));
+            const heroThumbsLoaded = heroThumbs.length === 4 && heroThumbs.every((img) => img.complete && img.naturalWidth > 0);
+            const themeSwatches = Array.from(document.querySelectorAll('#theme-selector .theme-select-card .theme-swatch'));
+            const themeSwatchesLoaded = themeSwatches.length === 3 && themeSwatches.every((img) => img.complete && img.naturalWidth > 0);
             const heroWpn = document.getElementById('hero-weapon-thumb');
             const heroWeaponBadgeLoaded = Boolean(heroWpn && heroWpn.complete && heroWpn.naturalWidth > 0);
             return {
                 modes: document.querySelectorAll('#mode-selector .mode-card').length,
-                weapons: document.querySelectorAll('#weapon-selector .weapon-card').length,
+                heroes: heroThumbs.length,
+                heroThumbsLoaded,
+                weapons: thumbs.length,
                 weaponThumbsCount: thumbs.length,
                 weaponThumbsLoaded,
+                themes: themeSwatches.length,
+                themeSwatchesLoaded,
+                qstyles: document.querySelectorAll('#question-style-selector .qstyle-card').length,
+                editions: document.querySelectorAll('#edition-tabs .edition-tab').length,
                 heroWeaponBadgeLoaded,
             };
         }"""
     )
+
+    # 校验双教材切换：PEP (851词) <-> Join In (1456词)
+    page.click('[data-edition-id="joinin"]')
+    page.wait_for_timeout(120)
+    joinin_tag = page.evaluate("() => document.getElementById('hero-curriculum-tag')?.textContent || ''")
+    page.click('[data-edition-id="pep"]')
+    page.wait_for_timeout(120)
+    pep_tag = page.evaluate("() => document.getElementById('hero-curriculum-tag')?.textContent || ''")
+    dual_edition_ui_ok = ("1456" in joinin_tag) and ("851" in pep_tag)
+
     page.screenshot(path=str(SHOTS_DIR / "01_lobby_desktop.png"))
 
-    # 点击开始守岛冒险，等待 600ms 断言开局静默不吵 + 地形烘焙 + 帧耗时 + PERK_POOL === 20 + HUD 布局
+    # 点击开始守岛冒险，等待 700ms 断言开局静默不吵 + 地形烘焙 + 全图加载 + 帧耗时 + PERK_POOL === 20 + HUD 布局
     page.click("#btn-start-game")
-    page.wait_for_timeout(600)
+    page.wait_for_timeout(700)
     silent_audio = page.evaluate("() => window.__xiaoyuDebug?.getAudioState?.() || {}")
     silent_ok = silent_audio.get("speakCount", -1) == 0
     init_snap = page.evaluate("() => window.__xiaoyuDebug?.getSnapshot?.() || {}")
     terrain_baked = bool(init_snap.get("terrainBaked") is True)
+    all_sprites_ok = bool(
+        init_snap.get("heroSpritesLoaded")
+        and init_snap.get("weaponsSpriteLoaded")
+        and init_snap.get("turretSpritesLoaded")
+        and init_snap.get("allThemeTilesLoaded")
+    )
     avg_frame_ms = float(init_snap.get("avgFrameMs", 0) or 0)
     perf_ok = avg_frame_ms < 40.0
     perk_pool_size = init_snap.get("perkPoolSize")
@@ -239,6 +279,35 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
         perk_pool_size = page.evaluate("() => window.__xiaoyuDebug?.getPerkPoolSize?.() || 0")
     perk_pool_ok = int(perk_pool_size or 0) == 20
     desktop_hud = check_hud_layout(page)
+
+    # 8方向主角移动动画遍历验证 (0=E, 1=SE, 2=S, 3=SW, 4=W, 5=NW, 6=N, 7=NE)
+    dir8_vecs = [
+        (1.0, 0.0),
+        (0.71, 0.71),
+        (0.0, 1.0),
+        (-0.71, 0.71),
+        (-1.0, 0.0),
+        (-0.71, -0.71),
+        (0.0, -1.0),
+        (0.71, -0.71),
+    ]
+    seen_dirs: set[int] = set()
+    for vx, vy in dir8_vecs:
+        page.evaluate(f"() => window.__xiaoyuDebug.setVirtualInput({{ moveX: {vx}, moveY: {vy} }})")
+        s = page.evaluate("() => window.__xiaoyuDebug.step(0.04)")
+        if isinstance(s, dict) and isinstance(s.get("hero"), dict):
+            seen_dirs.add(int(s["hero"].get("dir8", -1)))
+    page.evaluate("() => window.__xiaoyuDebug.setVirtualInput({ moveX: 0, moveY: 0 })")
+    dir8_ok = seen_dirs == set(range(8))
+
+    # [C] 干员战术技验证（开局满充能 3 格 -> 释放后消耗并产生星弹）
+    charge_before = int((init_snap.get("hero") or {}).get("skillCharge", 0))
+    page.keyboard.press("c")
+    page.wait_for_timeout(120)
+    after_skill_snap = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()")
+    charge_after = int((after_skill_snap.get("hero") or {}).get("skillCharge", -1))
+    skill_ok = charge_before >= 3 and charge_after == 0 and int(after_skill_snap.get("projectileCount", 0)) >= 8
+
     page.screenshot(path=str(SHOTS_DIR / "02_day_battle_desktop.png"))
 
     # 点击「听发音」按钮，断言触发 .mp3 HTTP 200/206 且 speakCount >= 1
@@ -422,9 +491,13 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
         )
     )
 
-    # 重新补建风车并去北门基座把水枪哨塔升至 Lv3 分支进化
+    # 重新补建风车并追加第5种建筑迫击炮(pad_e)，再去北门基座把水枪哨塔升至 Lv3 分支进化
     page.keyboard.press("4")
     page.wait_for_timeout(180)
+    page.evaluate("() => window.__xiaoyuDebug.teleport(1430, 800)")
+    page.wait_for_timeout(160)
+    page.keyboard.press("5")
+    page.wait_for_timeout(200)
     page.evaluate("() => window.__xiaoyuDebug.teleport(1200, 560)")
     page.wait_for_timeout(160)
     page.keyboard.press("e")  # Lv1 -> Lv2
@@ -445,18 +518,36 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
     build_snap = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()")
     buildings = build_snap.get("buildings", []) if isinstance(build_snap, dict) else []
     pad_n = next((b for b in buildings if b.get("padId") == "pad_n"), None)
+    has_mortar = any(b.get("type") == "mortar" for b in buildings)
     lv3_branch_ok = bool(
         branch_btns_visible
         and pad_n
         and int(pad_n.get("level") or pad_n.get("lv") or 0) >= 3
         and bool(pad_n.get("branch") or pad_n.get("branchId"))
     )
-    build_ok = len(buildings) >= 4 and build4_ok and demolish_ok and lv3_branch_ok
+    build_ok = len(buildings) >= 5 and build4_ok and demolish_ok and lv3_branch_ok and has_mortar
     page.screenshot(path=str(SHOTS_DIR / "03_build_and_day_desktop.png"))
 
-    # 切入第 1 夜
+    # 切入第 1 夜，验证炮台/迫击炮平滑旋转与风车持续自转
     page.evaluate("() => window.__xiaoyuDebug.forcePhase(1, 'night')")
-    page.wait_for_timeout(2000)
+    page.wait_for_timeout(350)
+    angles_t0 = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()?.turretAngles || []")
+    mortar_seen = False
+    for _ in range(18):
+        s_step = page.evaluate("() => window.__xiaoyuDebug.step(0.08)")
+        if isinstance(s_step, dict) and int(s_step.get("mortarShellCount", 0)) > 0:
+            mortar_seen = True
+    angles_t1 = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()?.turretAngles || []")
+    turret_rotated = False
+    windmill_spun = False
+    for a0 in angles_t0:
+        a1 = next((x for x in angles_t1 if x.get("padId") == a0.get("padId")), None)
+        if not a1:
+            continue
+        if a0.get("type") in ("turret", "mortar") and abs((a1.get("aimAngle", 0)) - (a0.get("aimAngle", 0))) > 0.02:
+            turret_rotated = True
+        if a0.get("type") == "windmill" and abs((a1.get("spinAngle", 0)) - (a0.get("spinAngle", 0))) > 0.15:
+            windmill_spun = True
     night1_snap = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()")
     page.screenshot(path=str(SHOTS_DIR / "04_night_defense_desktop.png"))
 
@@ -490,9 +581,19 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
     passed = (
         lobby_overflow["ok"]
         and lobby_cards["modes"] == 3
-        and lobby_cards["weapons"] == 4
+        and lobby_cards["heroes"] == 4
+        and lobby_cards["heroThumbsLoaded"]
+        and lobby_cards["weapons"] == 8
         and lobby_cards["weaponThumbsLoaded"]
+        and lobby_cards["themes"] == 3
+        and lobby_cards["themeSwatchesLoaded"]
+        and lobby_cards["qstyles"] == 5
+        and lobby_cards["editions"] == 2
+        and dual_edition_ui_ok
         and lobby_cards["heroWeaponBadgeLoaded"]
+        and all_sprites_ok
+        and dir8_ok
+        and skill_ok
         and perk_pool_ok
         and terrain_baked
         and perf_ok
@@ -504,6 +605,9 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
         and collect_ok
         and wrong_ok
         and build_ok
+        and turret_rotated
+        and windmill_spun
+        and mortar_seen
         and perk_ok
         and night1_snap.get("phase") == "night"
         and bool(victory_modal_open)
@@ -515,6 +619,14 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
         "passed": passed,
         "lobbyOverflow": lobby_overflow,
         "lobbyCards": lobby_cards,
+        "dualEditionUiOk": dual_edition_ui_ok,
+        "allSpritesOk": all_sprites_ok,
+        "dir8Ok": dir8_ok,
+        "seenDirs": sorted(seen_dirs),
+        "skillOk": skill_ok,
+        "turretRotated": turret_rotated,
+        "windmillSpun": windmill_spun,
+        "mortarSeen": mortar_seen,
         "perkPoolSize": perk_pool_size,
         "perkPoolOk": perk_pool_ok,
         "terrainBaked": terrain_baked,
@@ -534,6 +646,7 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
         "collectOk": collect_ok,
         "wrongOk": wrong_ok,
         "build4Ok": build4_ok,
+        "hasMortar": has_mortar,
         "demolishOk": demolish_ok,
         "lv3BranchOk": lv3_branch_ok,
         "buildCount": len(buildings),
@@ -592,7 +705,7 @@ def run_mobile_landscape_scenario(browser: Browser, url: str) -> dict[str, Any]:
         """() => {
             const tc = document.getElementById('touch-controls');
             const visible = tc && !tc.classList.contains('hidden');
-            const btns = ['btn-touch-attack', 'btn-touch-roll', 'btn-touch-build', 'btn-touch-speak'];
+            const btns = ['btn-touch-attack', 'btn-touch-roll', 'btn-touch-build', 'btn-touch-speak', 'btn-touch-skill'];
             const outOfView = [];
             for (const id of btns) {
                 const r = document.getElementById(id)?.getBoundingClientRect();
@@ -783,13 +896,158 @@ def run_modes_and_weapons_scenario(browser: Browser, url: str) -> dict[str, Any]
     }
 
 
+def run_v4_themes_and_qstyles_scenario(browser: Browser, url: str) -> dict[str, Any]:
+    bucket = new_error_bucket()
+    context = browser.new_context(viewport={"width": 1280, "height": 800})
+    page = context.new_page()
+    attach_error_listeners(page, bucket)
+
+    page.goto(url, wait_until="networkidle")
+    page.wait_for_timeout(350)
+
+    # 1) 樱花枫林岛 + 团团骑士 + 幻彩星辰弓 + 剑桥 Join In + 看词选义 (choose_meaning)
+    page.click('[data-edition-id="joinin"]')
+    page.click('[data-hero-id="bubble_knight"]')
+    page.click('[data-weapon-id="star_bow"]')
+    page.click('[data-theme-id="sakura"]')
+    page.click('[data-qstyle-id="choose_meaning"]')
+    page.wait_for_timeout(150)
+    page.click("#btn-start-game")
+    page.wait_for_timeout(650)
+
+    s_meaning = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()")
+    page.evaluate("() => window.__xiaoyuDebug.hitTarget('correct')")
+    page.wait_for_timeout(180)
+    page.screenshot(path=str(SHOTS_DIR / "14_sakura_hero_battle.png"))
+
+    # 回归断言 1：夜晚降临后（跨多次 140ms HUD 同步），看英找中宝箱提示栏必须保持英文而非覆盖成中文
+    page.evaluate("() => window.__xiaoyuDebug.forcePhase(1, 'night')")
+    page.wait_for_timeout(450)
+    s_meaning_night = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()")
+    night_crate_txt = page.evaluate("() => document.getElementById('night-crate-zh')?.textContent || ''")
+    night_en = (s_meaning_night.get("bountyWord") or {}).get("en", "") if isinstance(s_meaning_night, dict) else ""
+    night_zh = (s_meaning_night.get("bountyWord") or {}).get("zh", "") if isinstance(s_meaning_night, dict) else ""
+    night_crate_no_zh_to_zh = bool(night_en) and (night_en in night_crate_txt) and (not night_zh or night_zh not in night_crate_txt)
+
+    choose_meaning_ok = bool(
+        isinstance(s_meaning, dict)
+        and s_meaning.get("heroId") == "bubble_knight"
+        and s_meaning.get("arenaTheme") == "sakura"
+        and s_meaning.get("resolvedQuestionMode") == "choose_meaning"
+        and int((s_meaning.get("hero") or {}).get("shield", 0)) >= 50
+        and night_crate_no_zh_to_zh
+    )
+
+    # 2) 返回大厅切 听音辨词 (listen) 并断言题板既不泄漏英文拼写也不泄漏中文释义
+    page.click("#btn-back-lobby")
+    page.wait_for_timeout(200)
+    page.click('[data-hero-id="spark_cat"]')
+    page.click('[data-weapon-id="flame_cannon"]')
+    page.click('[data-theme-id="citadel"]')
+    page.click('[data-qstyle-id="listen"]')
+    page.wait_for_timeout(150)
+    page.click("#btn-start-game")
+    page.wait_for_timeout(650)
+
+    s_listen = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()")
+    listen_zh_txt = page.evaluate("() => document.getElementById('bounty-zh')?.textContent || ''")
+    listen_en = (s_listen.get("bountyWord") or {}).get("en", "") if isinstance(s_listen, dict) else ""
+    listen_word_zh = (s_listen.get("bountyWord") or {}).get("zh", "") if isinstance(s_listen, dict) else ""
+    listen_no_leak = (
+        bool(listen_en)
+        and (listen_en.lower() not in listen_zh_txt.lower())
+        and (not listen_word_zh or listen_word_zh not in listen_zh_txt)
+    )
+    listen_ok = bool(
+        isinstance(s_listen, dict)
+        and s_listen.get("arenaTheme") == "citadel"
+        and s_listen.get("resolvedQuestionMode") == "listen"
+        and listen_no_leak
+    )
+
+    # 在古堡场景建造迫击炮并截一张古堡战斗图
+    page.evaluate("() => window.__xiaoyuDebug.teleport(1430, 800)")
+    page.wait_for_timeout(140)
+    page.keyboard.press("5")
+    page.wait_for_timeout(180)
+    page.evaluate("() => window.__xiaoyuDebug.forcePhase(1, 'night')")
+    page.wait_for_timeout(450)
+    page.screenshot(path=str(SHOTS_DIR / "15_citadel_mortar_battle.png"))
+
+    # 3) 返回大厅切 星光小鹿 + 棱镜激光炮 + 音节拼读 (phonics)：断言未击破音节遮罩不泄题，击破第1段仅亮第1段
+    page.click("#btn-back-lobby")
+    page.wait_for_timeout(200)
+    page.click('[data-hero-id="star_deer"]')
+    page.click('[data-weapon-id="prism_laser"]')
+    page.click('[data-qstyle-id="phonics"]')
+    page.wait_for_timeout(150)
+    page.click("#btn-start-game")
+    page.wait_for_timeout(650)
+
+    s_phonics = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()")
+    phonics_slots_visible = page.evaluate(
+        "() => !document.getElementById('phonics-slots')?.classList.contains('hidden')"
+    )
+    steps = (s_phonics.get("phonicsState") or {}).get("steps", []) if isinstance(s_phonics, dict) else []
+    initial_slots_arr = page.evaluate("() => Array.from(document.querySelectorAll('#phonics-slots .phonics-slot')).map(e => e.textContent || '')")
+    page.screenshot(path=str(SHOTS_DIR / "16_phonics_masked.png"))
+    phonics_masked_before = len(steps) >= 2 and len(initial_slots_arr) == len(steps) and all(
+        steps[i] not in initial_slots_arr[i] for i in range(len(steps))
+    )
+
+    before_words = int(s_phonics.get("wordsLearnedCount", 0)) if isinstance(s_phonics, dict) else 0
+    page.evaluate("() => window.__xiaoyuDebug.hitTarget('correct')")
+    page.wait_for_timeout(160)
+    mid_slots_arr = page.evaluate("() => Array.from(document.querySelectorAll('#phonics-slots .phonics-slot')).map(e => e.textContent || '')")
+    phonics_step0_revealed_only = (
+        len(steps) >= 2
+        and len(mid_slots_arr) == len(steps)
+        and (steps[0] in mid_slots_arr[0])
+        and (steps[1] not in mid_slots_arr[1])
+    )
+
+    for _ in range(len(steps)):
+        cur_snap = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()")
+        if int(cur_snap.get("wordsLearnedCount", 0)) > before_words:
+            break
+        page.evaluate("() => window.__xiaoyuDebug.hitTarget('correct')")
+        page.wait_for_timeout(150)
+    after_phonics = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()")
+    phonics_ok = bool(
+        isinstance(s_phonics, dict)
+        and s_phonics.get("resolvedQuestionMode") == "phonics"
+        and phonics_slots_visible
+        and phonics_masked_before
+        and phonics_step0_revealed_only
+        and len(steps) >= 2
+        and int(after_phonics.get("wordsLearnedCount", 0)) > before_words
+    )
+
+    context.close()
+    passed = choose_meaning_ok and listen_ok and phonics_ok and not has_any_errors(bucket)
+    return {
+        "name": "7_v4_themes_heroes_qstyles_1280x800",
+        "passed": passed,
+        "chooseMeaningOk": choose_meaning_ok,
+        "nightCrateNoZhToZh": night_crate_no_zh_to_zh,
+        "nightCrateText": night_crate_txt,
+        "listenOk": listen_ok,
+        "listenNoLeak": listen_no_leak,
+        "phonicsOk": phonics_ok,
+        "phonicsMaskedBefore": phonics_masked_before,
+        "phonicsStep0RevealedOnly": phonics_step0_revealed_only,
+        "phonicsSteps": steps,
+        "errors": bucket,
+    }
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="小鱼岛守卫战 v3.0 Playwright 6 维度全端验收脚本")
+    parser = argparse.ArgumentParser(description="小鱼岛守卫战 v4.0 Playwright 7 维度全端验收脚本")
     parser.add_argument("--url", default="http://127.0.0.1:8915", help="本地 HTTP 服务地址")
     parser.add_argument(
         "--file",
         action="store_true",
-        help="显式包含/仅运行 file:/// 校验（默认同时跑全 6 场景）",
+        help="显式包含/仅运行 file:/// 校验（默认同时跑全 7 场景）",
     )
     parser.add_argument(
         "--file-only",
@@ -811,6 +1069,7 @@ def main() -> int:
                 results.append(run_mobile_landscape_scenario(browser, args.url))
                 results.append(run_mobile_portrait_scenario(browser, args.url))
                 results.append(run_modes_and_weapons_scenario(browser, args.url))
+                results.append(run_v4_themes_and_qstyles_scenario(browser, args.url))
         finally:
             browser.close()
 

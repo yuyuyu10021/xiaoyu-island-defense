@@ -32,6 +32,7 @@ export function createInputManager(canvasEl, controlButtons = {}) {
   // 边沿触发标记
   const edges = {
     rollPressed: false,
+    skillPressed: false,
     buildPressed: false,
     speakPressed: false,
     altUpgradePressed: false,
@@ -164,6 +165,8 @@ export function createInputManager(canvasEl, controlButtons = {}) {
 
     if (code === 'KeyK' || code === 'ShiftLeft' || code === 'ShiftRight' || key === 'k') {
       edges.rollPressed = true;
+    } else if (code === 'KeyC' || key === 'c') {
+      edges.skillPressed = true;
     } else if (code === 'KeyE' || key === 'e') {
       edges.buildPressed = true;
     } else if (code === 'KeyQ' || key === 'q') {
@@ -180,6 +183,8 @@ export function createInputManager(canvasEl, controlButtons = {}) {
       edges.quickBuildSlot = 3;
     } else if (code === 'Digit4' || code === 'Numpad4' || key === '4') {
       edges.quickBuildSlot = 4;
+    } else if (code === 'Digit5' || code === 'Numpad5' || key === '5') {
+      edges.quickBuildSlot = 5;
     }
   }
 
@@ -308,12 +313,14 @@ export function createInputManager(canvasEl, controlButtons = {}) {
     if (rollEl) bindEdgeButton(rollEl, () => { edges.rollPressed = true; });
     if (buildEl) bindEdgeButton(buildEl, () => { edges.buildPressed = true; });
     if (speakEl) bindEdgeButton(speakEl, () => { edges.speakPressed = true; });
+    if (map.skill) bindEdgeButton(map.skill, () => { edges.skillPressed = true; });
     if (map.altUpgrade) bindEdgeButton(map.altUpgrade, () => { edges.altUpgradePressed = true; });
     if (map.demolish) bindEdgeButton(map.demolish, () => { edges.demolishPressed = true; });
     if (map.slot1) bindEdgeButton(map.slot1, () => { edges.quickBuildSlot = 1; });
     if (map.slot2) bindEdgeButton(map.slot2, () => { edges.quickBuildSlot = 2; });
     if (map.slot3) bindEdgeButton(map.slot3, () => { edges.quickBuildSlot = 3; });
     if (map.slot4) bindEdgeButton(map.slot4, () => { edges.quickBuildSlot = 4; });
+    if (map.slot5) bindEdgeButton(map.slot5, () => { edges.quickBuildSlot = 5; });
   }
 
   bindControls(controlButtons);
@@ -340,6 +347,7 @@ export function createInputManager(canvasEl, controlButtons = {}) {
       virtualState.firing = patch.firing;
     }
     if (patch.rollPressed) edges.rollPressed = true;
+    if (patch.skillPressed) edges.skillPressed = true;
     if (patch.buildPressed) edges.buildPressed = true;
     if (patch.speakPressed) edges.speakPressed = true;
     if (patch.altUpgradePressed) edges.altUpgradePressed = true;
@@ -348,7 +356,8 @@ export function createInputManager(canvasEl, controlButtons = {}) {
       patch.quickBuildSlot === 1 ||
       patch.quickBuildSlot === 2 ||
       patch.quickBuildSlot === 3 ||
-      patch.quickBuildSlot === 4
+      patch.quickBuildSlot === 4 ||
+      patch.quickBuildSlot === 5
     ) {
       edges.quickBuildSlot = patch.quickBuildSlot;
     }
@@ -384,6 +393,7 @@ export function createInputManager(canvasEl, controlButtons = {}) {
       moveY,
       firing,
       rollPressed: edges.rollPressed,
+      skillPressed: edges.skillPressed,
       buildPressed: edges.buildPressed,
       speakPressed: edges.speakPressed,
       altUpgradePressed: edges.altUpgradePressed,
@@ -393,6 +403,7 @@ export function createInputManager(canvasEl, controlButtons = {}) {
 
     if (consumeEdges) {
       edges.rollPressed = false;
+      edges.skillPressed = false;
       edges.buildPressed = false;
       edges.speakPressed = false;
       edges.altUpgradePressed = false;
