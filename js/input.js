@@ -32,6 +32,7 @@ export function createInputManager(canvasEl, controlButtons = {}) {
   // 边沿触发标记
   const edges = {
     rollPressed: false,
+    ultPressed: false,
     skillPressed: false,
     buildPressed: false,
     speakPressed: false,
@@ -165,6 +166,8 @@ export function createInputManager(canvasEl, controlButtons = {}) {
 
     if (code === 'KeyK' || code === 'ShiftLeft' || code === 'ShiftRight' || key === 'k') {
       edges.rollPressed = true;
+    } else if (code === 'KeyV' || key === 'v') {
+      edges.ultPressed = true;
     } else if (code === 'KeyC' || key === 'c') {
       edges.skillPressed = true;
     } else if (code === 'KeyE' || key === 'e') {
@@ -311,6 +314,7 @@ export function createInputManager(canvasEl, controlButtons = {}) {
 
     if (fireEl) bindHoldButton(fireEl, 'fire');
     if (rollEl) bindEdgeButton(rollEl, () => { edges.rollPressed = true; });
+    if (map.ult) bindEdgeButton(map.ult, () => { edges.ultPressed = true; });
     if (buildEl) bindEdgeButton(buildEl, () => { edges.buildPressed = true; });
     if (speakEl) bindEdgeButton(speakEl, () => { edges.speakPressed = true; });
     if (map.skill) bindEdgeButton(map.skill, () => { edges.skillPressed = true; });
@@ -347,6 +351,7 @@ export function createInputManager(canvasEl, controlButtons = {}) {
       virtualState.firing = patch.firing;
     }
     if (patch.rollPressed) edges.rollPressed = true;
+    if (patch.ultPressed) edges.ultPressed = true;
     if (patch.skillPressed) edges.skillPressed = true;
     if (patch.buildPressed) edges.buildPressed = true;
     if (patch.speakPressed) edges.speakPressed = true;
@@ -393,6 +398,7 @@ export function createInputManager(canvasEl, controlButtons = {}) {
       moveY,
       firing,
       rollPressed: edges.rollPressed,
+      ultPressed: edges.ultPressed,
       skillPressed: edges.skillPressed,
       buildPressed: edges.buildPressed,
       speakPressed: edges.speakPressed,
@@ -403,6 +409,7 @@ export function createInputManager(canvasEl, controlButtons = {}) {
 
     if (consumeEdges) {
       edges.rollPressed = false;
+      edges.ultPressed = false;
       edges.skillPressed = false;
       edges.buildPressed = false;
       edges.speakPressed = false;

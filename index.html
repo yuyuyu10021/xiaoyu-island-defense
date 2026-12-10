@@ -106,8 +106,8 @@
             <div class="controls-guide" aria-label="操作按键提示">
               <div class="guide-item"><kbd>WASD</kbd><span>移动走位</span></div>
               <div class="guide-item"><kbd>Space</kbd><span>武器攻击</span></div>
-              <div class="guide-item"><kbd>Shift</kbd><span>翻滚/大招</span></div>
-              <div class="guide-item"><kbd>C</kbd><span>干员战术技</span></div>
+              <div class="guide-item"><kbd>Shift</kbd><span>翻滚/满能大招</span></div>
+              <div class="guide-item"><kbd>V / C</kbd><span>彩虹大招/干员技</span></div>
               <div class="guide-item"><kbd>1-5</kbd><span>墙/塔/冰/风车/炮</span></div>
               <div class="guide-item"><kbd>R</kbd><span>听单词发音</span></div>
             </div>
@@ -386,6 +386,45 @@
         </div>
       </div>
 
+      <!-- 电脑端右下角：翻滚 / 彩虹大招 / 干员战术技三联实时进度栏 -->
+      <div id="action-dock" class="action-dock" aria-label="翻滚与技能进度栏">
+        <button id="dock-roll" class="dock-card dock-roll is-ready" type="button" title="按 Shift / K 触发无敌翻滚（大招满能时点此可单独翻滚）">
+          <div class="dock-head">
+            <span class="dock-ico" aria-hidden="true">💨</span>
+            <span class="dock-name">翻滚</span>
+            <kbd class="dock-kbd">Shift</kbd>
+          </div>
+          <div class="dock-bar-track">
+            <div id="dock-roll-bar" class="dock-bar-fill" style="width: 100%"></div>
+          </div>
+          <span id="dock-roll-status" class="dock-status">就绪 · 可按</span>
+        </button>
+
+        <button id="dock-ult" class="dock-card dock-ult" type="button" title="找词/击杀充能至 100% 后，按 Shift 或 V 释放彩虹潮汐大招清屏回血">
+          <div class="dock-head">
+            <span class="dock-ico" aria-hidden="true">🌈</span>
+            <span class="dock-name">彩虹大招</span>
+            <kbd class="dock-kbd">V</kbd>
+          </div>
+          <div class="dock-bar-track">
+            <div id="dock-ult-bar" class="dock-bar-fill" style="width: 0%"></div>
+          </div>
+          <span id="dock-ult-status" class="dock-status">0% · 找词/杀怪</span>
+        </button>
+
+        <button id="dock-skill" class="dock-card dock-skill is-ready" type="button" title="找对 3 个单词充能，按 C 或点击释放干员专属战术技">
+          <div class="dock-head">
+            <span id="dock-skill-ico" class="dock-ico" aria-hidden="true">🌀</span>
+            <span id="dock-skill-name" class="dock-name">彩墨风暴</span>
+            <kbd class="dock-kbd">C</kbd>
+          </div>
+          <div class="dock-bar-track is-segmented">
+            <div id="dock-skill-bar" class="dock-bar-fill" style="width: 100%"></div>
+          </div>
+          <span id="dock-skill-status" class="dock-status">就绪 · 按C释放</span>
+        </button>
+      </div>
+
       <!-- 手机/触屏专用：左下摇杆 + 右下角扇形大按键区 -->
       <div id="touch-controls" class="touch-controls hidden" aria-label="触屏操控区">
         <div id="touch-joystick" class="touch-joystick" aria-label="虚拟方向摇杆">
@@ -408,8 +447,8 @@
             <span id="touch-build-lbl" class="t-lbl">建造</span>
           </button>
           <button id="btn-touch-roll" class="touch-btn touch-btn-roll" type="button" aria-label="翻滚与大招">
-            <span class="t-ico">💨</span>
-            <span id="touch-roll-pct" class="t-lbl">100%</span>
+            <span id="touch-roll-ico" class="t-ico">💨</span>
+            <span id="touch-roll-pct" class="t-lbl">翻滚</span>
           </button>
           <button id="btn-touch-attack" class="touch-btn touch-btn-attack" type="button" aria-label="攻击与采集">
             <span class="t-ico">💦</span>

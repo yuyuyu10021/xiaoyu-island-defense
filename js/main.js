@@ -235,12 +235,26 @@ function bootApp() {
     repairBtnLabel: document.getElementById('repair-btn-label'),
     btnPadDemolish: document.getElementById('btn-pad-demolish'),
 
-    // 触控按键区
+    // 触控按键区 & 桌面技能进度栏
+    actionDock: document.getElementById('action-dock'),
+    dockRoll: document.getElementById('dock-roll'),
+    dockRollBar: document.getElementById('dock-roll-bar'),
+    dockRollStatus: document.getElementById('dock-roll-status'),
+    dockUlt: document.getElementById('dock-ult'),
+    dockUltBar: document.getElementById('dock-ult-bar'),
+    dockUltStatus: document.getElementById('dock-ult-status'),
+    dockSkill: document.getElementById('dock-skill'),
+    dockSkillIco: document.getElementById('dock-skill-ico'),
+    dockSkillName: document.getElementById('dock-skill-name'),
+    dockSkillBar: document.getElementById('dock-skill-bar'),
+    dockSkillStatus: document.getElementById('dock-skill-status'),
+
     touchControls: document.getElementById('touch-controls'),
     touchJoystick: document.getElementById('touch-joystick'),
     joystickThumb: document.getElementById('joystick-thumb'),
     btnTouchAttack: document.getElementById('btn-touch-attack'),
     btnTouchRoll: document.getElementById('btn-touch-roll'),
+    touchRollIco: document.getElementById('touch-roll-ico'),
     touchRollPct: document.getElementById('touch-roll-pct'),
     btnTouchBuild: document.getElementById('btn-touch-build'),
     touchBuildLbl: document.getElementById('touch-build-lbl'),
@@ -316,6 +330,11 @@ function bootApp() {
       heroMaxShield: 0,
       skillCharge: 3,
       skillCooldown: 0,
+      skillCooldownMax: 6.0,
+      ultCharge: 0,
+      rollCooldown: 0,
+      rollCooldownMax: WORLD_CONFIG.heroRollCooldown,
+      rollTimer: 0,
       aegisTimer: 0,
       towerEnergy: 100,
       towerEnergyMax: 100,
@@ -1302,12 +1321,125 @@ function bootApp() {
   }
 
   function syncTouchControlsVisibility() {
-    if (!els.touchControls) return;
     const shouldShow =
       appState.touchManualOverride !== null ? appState.touchManualOverride : isTouchPreferred();
-    els.touchControls.classList.toggle('hidden', !shouldShow);
+    if (els.touchControls) {
+      els.touchControls.classList.toggle('hidden', !shouldShow);
+    }
+    if (els.actionDock) {
+      els.actionDock.classList.toggle('hidden', shouldShow);
+    }
     if (els.btnToggleTouch) {
       els.btnToggleTouch.classList.toggle('is-off', !shouldShow);
+    }
+  }
+
+  function syncActionDockAndTouch(hudState) {
+    const activeHeroObj = HERO_MAP.get(hudState.heroId || appState.heroId) || HERO_ROSTER[0];
+    const rollCdMax = Math.max(0.1, Number(hudState.rollCooldownMax ?? WORLD_CONFIG.heroRollCooldown ?? 1.15));
+    const rollCd = Math.max(0, Number(hudState.rollCooldown ?? 0));
+    const rollTimer = Math.max(0, Number(hudState.rollTimer ?? 0));
+    const rollPct = Math.max(0, Math.min(100, Math.round((1 - rollCd / rollCdMax) * 100)));
+    const rollReady = rollCd <= 0.05 && rollTimer <= 0.02;
+
+    const ultPct = Math.max(
+      0,
+      Math.min(100, Math.round(Number(hudState.ultCharge ?? hudState.ultPercent ?? 0)))
+    );
+    const ultReady = ultPct >= 100;
+
+    const skillCharge = Math.max(0, Math.min(3, Math.floor(Number(hudState.skillCharge ?? 0))));
+    const skillCdMax = Math.max(0.1, Number(hudState.skillCooldownMax ?? 6.0));
+    const skillCd = Math.max(0, Number(hudState.skillCooldown ?? 0));
+    const skillCooling = skillCd > 0.05;
+    const skillReady = skillCharge >= 3 && !skillCooling;
+    const skillBarPct = skillCooling
+      ? Math.max(0, Math.min(100, Math.round((1 - skillCd / skillCdMax) * 100)))
+      : Math.round((skillCharge / 3) * 100);
+
+    if (els.btnTacticSkill) {
+      els.btnTacticSkill.classList.toggle('is-ready', skillReady);
+      els.btnTacticSkill.style.setProperty('--skill-pct', `${skillBarPct}%`);
+      if (els.hudSkillIco) els.hudSkillIco.textContent = activeHeroObj.skillIcon || '🌀';
+      if (els.hudSkillTxt) {
+        els.hudSkillTxt.textContent = skillCooling
+          ? `冷却 ${Math.ceil(skillCd)}s`
+          : skillReady
+            ? `${activeHeroObj.skillName} [C]`
+            : `战术技 ${skillCharge}/3`;
+      }
+    }
+
+    if (els.dockRoll) {
+      els.dockRoll.classList.toggle('is-ready', rollReady);
+      els.dockRoll.classList.toggle('is-cooling', !rollReady);
+      if (els.dockRollBar) {
+        els.dockRollBar.style.width = `${rollTimer > 0.02 ? 100 : rollPct}%`;
+      }
+      if (els.dockRollStatus) {
+        els.dockRollStatus.textContent =
+          rollTimer > 0.02
+            ? '翻滚中!'
+            : !rollReady
+              ? `冷却 ${rollCd.toFixed(1)}s`
+              : ultReady
+                ? '就绪 · 点此单滚'
+                : '就绪 · 可按';
+      }
+    }
+
+    if (els.dockUlt) {
+      els.dockUlt.classList.toggle('is-ready', ultReady);
+      if (els.dockUltBar) els.dockUltBar.style.width = `${ultPct}%`;
+      if (els.dockUltStatus) {
+        els.dockUltStatus.textContent = ultReady ? '满能! 按Shift/V' : `${ultPct}% · 找词/杀怪`;
+      }
+    }
+
+    if (els.dockSkill) {
+      els.dockSkill.classList.toggle('is-ready', skillReady);
+      els.dockSkill.classList.toggle('is-cooling', skillCooling);
+      els.dockSkill.title = `${activeHeroObj.skillName} [C]：${activeHeroObj.skillDesc}`;
+      if (els.dockSkillIco) els.dockSkillIco.textContent = activeHeroObj.skillIcon || '🌀';
+      if (els.dockSkillName) els.dockSkillName.textContent = activeHeroObj.skillName || '干员技';
+      if (els.dockSkillBar) els.dockSkillBar.style.width = `${skillBarPct}%`;
+      if (els.dockSkillStatus) {
+        els.dockSkillStatus.textContent = skillCooling
+          ? `冷却 ${skillCd.toFixed(1)}s`
+          : skillReady
+            ? '就绪 · 按C释放'
+            : `充能 ${skillCharge}/3词`;
+      }
+    }
+
+    if (els.btnTouchRoll) {
+      els.btnTouchRoll.classList.toggle('is-ult-ready', ultReady);
+      els.btnTouchRoll.classList.toggle('is-cooling', !ultReady && !rollReady);
+      els.btnTouchRoll.style.setProperty('--ring-pct', `${ultReady ? 100 : !rollReady ? rollPct : ultPct}%`);
+      if (els.touchRollIco) els.touchRollIco.textContent = ultReady ? '🌈' : '💨';
+      if (els.touchRollPct) {
+        els.touchRollPct.textContent = ultReady
+          ? '大招!'
+          : !rollReady
+            ? `${rollCd.toFixed(1)}s`
+            : ultPct > 0
+              ? `${ultPct}%`
+              : '翻滚';
+      }
+    }
+
+    if (els.btnTouchSkill) {
+      els.btnTouchSkill.classList.toggle('is-ready', skillReady);
+      els.btnTouchSkill.classList.toggle('is-cooling', skillCooling);
+      els.btnTouchSkill.style.setProperty('--ring-pct', `${skillBarPct}%`);
+      if (els.touchSkillIco) els.touchSkillIco.textContent = activeHeroObj.skillIcon || '🌀';
+      if (els.touchSkillLbl) {
+        els.touchSkillLbl.textContent = skillCooling
+          ? `${Math.ceil(skillCd)}s`
+          : skillReady
+            ? '技能'
+            : `${skillCharge}/3`;
+      }
     }
   }
 
@@ -1483,28 +1615,7 @@ function bootApp() {
       }
     }
 
-    const activeHeroObj = HERO_MAP.get(hudState.heroId || appState.heroId) || HERO_ROSTER[0];
-    const skillCharge = Math.max(0, Math.min(3, Math.floor(Number(hudState.skillCharge ?? 0))));
-    const skillCd = Number(hudState.skillCooldown ?? 0);
-    const skillReady = skillCharge >= 3 && skillCd <= 0.05;
-    if (els.btnTacticSkill) {
-      els.btnTacticSkill.classList.toggle('is-ready', skillReady);
-      if (els.hudSkillIco) els.hudSkillIco.textContent = activeHeroObj.skillIcon || '🌀';
-      if (els.hudSkillTxt) {
-        els.hudSkillTxt.textContent = skillCd > 0.1
-          ? `冷却 ${Math.ceil(skillCd)}s`
-          : skillReady
-            ? `${activeHeroObj.skillName} [C]`
-            : `战术技 ${skillCharge}/3`;
-      }
-    }
-    if (els.btnTouchSkill) {
-      els.btnTouchSkill.classList.toggle('is-ready', skillReady);
-      if (els.touchSkillIco) els.touchSkillIco.textContent = activeHeroObj.skillIcon || '🌀';
-      if (els.touchSkillLbl) {
-        els.touchSkillLbl.textContent = skillCd > 0.1 ? `${Math.ceil(skillCd)}s` : skillReady ? '技能' : `${skillCharge}/3`;
-      }
-    }
+    syncActionDockAndTouch(hudState);
 
     // 中卡右侧：活水词库进度徽章
     if (els.hudWordProgress) {
@@ -1579,24 +1690,6 @@ function bootApp() {
     }
 
     renderPerksStrip(hudState.activePerks);
-
-    if (els.touchRollPct) {
-      const pct = Math.max(
-        0,
-        Math.min(
-          100,
-          Math.round(
-            Number(
-              hudState.rollChargePct ??
-                hudState.ultPercent ??
-                hudState.ultCharge ??
-                (hudState.rollReady === false ? 0 : 100)
-            )
-          )
-        )
-      );
-      els.touchRollPct.textContent = `${pct}%`;
-    }
 
     // 监测音频 speakCount 变化以同步按钮 .is-speaking 脉冲
     const currentSpeakCount = audio.getDebugState().speakCount || 0;
@@ -1947,6 +2040,11 @@ function bootApp() {
     appState.hudState.heroMaxShield = initHero.shield || 0;
     appState.hudState.skillCharge = 3;
     appState.hudState.skillCooldown = 0;
+    appState.hudState.skillCooldownMax = 6.0;
+    appState.hudState.ultCharge = 0;
+    appState.hudState.rollCooldown = 0;
+    appState.hudState.rollCooldownMax = WORLD_CONFIG.heroRollCooldown;
+    appState.hudState.rollTimer = 0;
     appState.hudState.aegisTimer = 0;
     appState.hudState.towerEnergy = 100;
     appState.hudState.towerEnergyMax = 100;
@@ -1957,11 +2055,7 @@ function bootApp() {
       els.hudHeroShield.classList.toggle('hidden', !initHero.shield);
       els.hudHeroShield.textContent = `🛡️${initHero.shield || 0}`;
     }
-    if (els.btnTacticSkill) {
-      els.btnTacticSkill.classList.add('is-ready');
-      if (els.hudSkillIco) els.hudSkillIco.textContent = initHero.skillIcon || '🌀';
-      if (els.hudSkillTxt) els.hudSkillTxt.textContent = `${initHero.skillName} [C]`;
-    }
+    syncActionDockAndTouch(appState.hudState);
     if (els.hudAmmoPill) {
       els.hudAmmoPill.className = 'res-pill res-ammo';
       els.hudAmmoPill.textContent = `💧 ${appState.hudState.ammo}/${appState.hudState.maxAmmo}`;
@@ -2076,6 +2170,18 @@ function bootApp() {
     els.btnSpeakWord?.addEventListener('click', triggerSpeakBounty);
     els.btnNightCrateSpeak?.addEventListener('click', triggerSpeakBounty);
     els.btnTacticSkill?.addEventListener('click', () => {
+      audio.unlock?.();
+      engine?.triggerHeroTacticSkill?.();
+    });
+    els.dockRoll?.addEventListener('click', () => {
+      audio.unlock?.();
+      engine?.triggerRollOnly?.();
+    });
+    els.dockUlt?.addEventListener('click', () => {
+      audio.unlock?.();
+      engine?.triggerUlt?.();
+    });
+    els.dockSkill?.addEventListener('click', () => {
       audio.unlock?.();
       engine?.triggerHeroTacticSkill?.();
     });
@@ -2265,6 +2371,12 @@ function bootApp() {
     },
     triggerSkill() {
       return engine?.triggerHeroTacticSkill?.() ?? false;
+    },
+    triggerUlt() {
+      return engine?.triggerUlt?.() ?? false;
+    },
+    triggerRollOnly() {
+      return engine?.triggerRollOnly?.() ?? false;
     },
     step(dt) {
       return engine?.debugStep?.(dt);

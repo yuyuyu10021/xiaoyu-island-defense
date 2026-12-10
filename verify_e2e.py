@@ -308,6 +308,54 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
     charge_after = int((after_skill_snap.get("hero") or {}).get("skillCharge", -1))
     skill_ok = charge_before >= 3 and charge_after == 0 and int(after_skill_snap.get("projectileCount", 0)) >= 8
 
+    # 桌面右下角三联进度条验证：可见 + 翻滚冷却条 + 满能大招 & V键释放
+    dock_init = page.evaluate(
+        """() => {
+            const dock = document.getElementById('action-dock');
+            const roll = document.getElementById('dock-roll');
+            const ult = document.getElementById('dock-ult');
+            const skill = document.getElementById('dock-skill');
+            if (!dock || !roll || !ult || !skill) return { ok: false };
+            const r = dock.getBoundingClientRect();
+            return {
+                visible: !dock.classList.contains('hidden') && r.width > 0 && r.height > 0,
+                oob: r.left < 0 || r.top < 0 || r.right > window.innerWidth + 1 || r.bottom > window.innerHeight + 1,
+                rollReady: roll.classList.contains('is-ready'),
+                ultStatus: (document.getElementById('dock-ult-status')?.textContent || '').trim(),
+                skillCooling: skill.classList.contains('is-cooling'),
+            };
+        }"""
+    )
+    page.keyboard.press("Shift")
+    page.wait_for_timeout(320)
+    roll_cooling_state = page.evaluate(
+        """() => {
+            const roll = document.getElementById('dock-roll');
+            const snap = window.__xiaoyuDebug.getSnapshot();
+            return {
+                rollCooldown: Number((snap.hero || {}).rollCooldown || 0),
+                isCooling: Boolean(roll && roll.classList.contains('is-cooling')),
+                statusText: (document.getElementById('dock-roll-status')?.textContent || '').trim(),
+            };
+        }"""
+    )
+    for _ in range(16):
+        page.evaluate("() => window.__xiaoyuDebug.step(0.08)")
+    page.wait_for_timeout(100)
+    roll_recovered = page.evaluate(
+        "() => Boolean(document.getElementById('dock-roll')?.classList.contains('is-ready'))"
+    )
+    roll_dock_ok = (
+        bool(dock_init.get("visible"))
+        and not bool(dock_init.get("oob"))
+        and bool(dock_init.get("rollReady"))
+        and bool(dock_init.get("skillCooling"))
+        and roll_cooling_state["rollCooldown"] > 0
+        and roll_cooling_state["isCooling"]
+        and ("冷却" in roll_cooling_state["statusText"])
+        and bool(roll_recovered)
+    )
+
     page.screenshot(path=str(SHOTS_DIR / "02_day_battle_desktop.png"))
 
     # 点击「听发音」按钮，断言触发 .mp3 HTTP 200/206 且 speakCount >= 1
@@ -396,6 +444,8 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
     # 补足资源；期间若触发肉鸽三选一弹窗，先验收并点选关闭，避免遮挡后续建造测试
     perk_tested = False
     perk_modal_state = {"open": False, "cardCount": 0}
+    ult_ready_seen = False
+    ult_released_ok = False
     for _ in range(9):
         page.evaluate("() => window.__xiaoyuDebug.hitTarget('correct')")
         page.wait_for_timeout(120)
@@ -418,6 +468,20 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
                 perk_tested = True
             page.click("#perk-cards-grid .perk-card >> nth=0")
             page.wait_for_timeout(180)
+        snap_ult = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()")
+        if int(snap_ult.get("ultCharge", 0)) >= 100 and not ult_ready_seen:
+            ult_ui = page.evaluate(
+                """() => ({
+                    isReady: Boolean(document.getElementById('dock-ult')?.classList.contains('is-ready')),
+                    barW: document.getElementById('dock-ult-bar')?.style.width || '',
+                })"""
+            )
+            if ult_ui["isReady"] and ult_ui["barW"] == "100%":
+                ult_ready_seen = True
+                page.keyboard.press("v")
+                page.wait_for_timeout(140)
+                after_ult = page.evaluate("() => window.__xiaoyuDebug.getSnapshot()")
+                ult_released_ok = int(after_ult.get("ultCharge", -1)) == 0
 
     if not perk_tested:
         page.evaluate("() => window.__xiaoyuDebug.triggerPerkChoice()")
@@ -526,6 +590,16 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
         and bool(pad_n.get("branch") or pad_n.get("branchId"))
     )
     build_ok = len(buildings) >= 5 and build4_ok and demolish_ok and lv3_branch_ok and has_mortar
+    build_dock_overlap = page.evaluate(
+        """() => {
+            const bb = document.getElementById('build-bar')?.getBoundingClientRect();
+            const dk = document.getElementById('action-dock')?.getBoundingClientRect();
+            if (!bb || !dk || bb.width === 0 || dk.width === 0) return false;
+            const ox = Math.min(bb.right, dk.right) - Math.max(bb.left, dk.left);
+            const oy = Math.min(bb.bottom, dk.bottom) - Math.max(bb.top, dk.top);
+            return ox > 0 && oy > 0;
+        }"""
+    )
     page.screenshot(path=str(SHOTS_DIR / "03_build_and_day_desktop.png"))
 
     # 切入第 1 夜，验证炮台/迫击炮平滑旋转与风车持续自转
@@ -594,6 +668,10 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
         and all_sprites_ok
         and dir8_ok
         and skill_ok
+        and roll_dock_ok
+        and ult_ready_seen
+        and ult_released_ok
+        and not build_dock_overlap
         and perk_pool_ok
         and terrain_baked
         and perf_ok
@@ -624,6 +702,10 @@ def run_desktop_http_scenario(browser: Browser, url: str) -> dict[str, Any]:
         "dir8Ok": dir8_ok,
         "seenDirs": sorted(seen_dirs),
         "skillOk": skill_ok,
+        "rollDockOk": roll_dock_ok,
+        "ultReadySeen": ult_ready_seen,
+        "ultReleasedOk": ult_released_ok,
+        "buildDockOverlap": build_dock_overlap,
         "turretRotated": turret_rotated,
         "windmillSpun": windmill_spun,
         "mortarSeen": mortar_seen,
@@ -704,7 +786,10 @@ def run_mobile_landscape_scenario(browser: Browser, url: str) -> dict[str, Any]:
     touch_check = page.evaluate(
         """() => {
             const tc = document.getElementById('touch-controls');
+            const dock = document.getElementById('action-dock');
             const visible = tc && !tc.classList.contains('hidden');
+            const dockHidden = Boolean(dock && dock.classList.contains('hidden'));
+            const rollLabel = (document.getElementById('touch-roll-pct')?.textContent || '').trim();
             const btns = ['btn-touch-attack', 'btn-touch-roll', 'btn-touch-build', 'btn-touch-speak', 'btn-touch-skill'];
             const outOfView = [];
             for (const id of btns) {
@@ -715,7 +800,7 @@ def run_mobile_landscape_scenario(browser: Browser, url: str) -> dict[str, Any]:
                     outOfView.push(id + ':oob');
                 }
             }
-            return { visible, outOfView, ok: Boolean(visible) && outOfView.length === 0 };
+            return { visible, dockHidden, rollLabel, outOfView, ok: Boolean(visible) && dockHidden && rollLabel === '翻滚' && outOfView.length === 0 };
         }"""
     )
 

@@ -1521,8 +1521,10 @@ kbd.kbd-cap {
 }
 
 .res-skill {
+  position: relative;
+  overflow: hidden;
   cursor: pointer;
-  background: #E2E8F0;
+  background: linear-gradient(90deg, rgba(250, 204, 21, 0.38) var(--skill-pct, 0%), #E2E8F0 var(--skill-pct, 0%));
   color: var(--ink-soft);
   border-color: rgba(30, 41, 59, 0.5);
   transition: transform 0.08s ease, background 0.15s ease;
@@ -1980,7 +1982,7 @@ kbd.kbd-cap {
   bottom: 12px;
   transform: translateX(-50%);
   z-index: 24;
-  width: min(620px, calc(100vw - 24px));
+  width: min(520px, calc(100vw - 24px));
   background: rgba(255, 253, 247, 0.96);
   border: var(--border-w) solid var(--ink);
   border-radius: var(--radius-lg);
@@ -2150,6 +2152,192 @@ kbd.kbd-cap {
   color: #9F1239;
 }
 
+/* ==================== 4.5 电脑端右下角：翻滚 / 彩虹大招 / 干员技三联进度栏 ==================== */
+.action-dock {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+  z-index: 23;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.dock-card {
+  pointer-events: auto;
+  width: 112px;
+  padding: 6px 7px;
+  border-radius: var(--radius-md);
+  background: rgba(255, 253, 247, 0.92);
+  backdrop-filter: blur(8px);
+  border: 2px solid rgba(30, 41, 59, 0.72);
+  box-shadow: 0 3px 0 rgba(30, 41, 59, 0.78);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  color: var(--ink);
+  transition: transform 0.08s ease, border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.dock-card:hover {
+  transform: translateY(-1px);
+}
+
+.dock-card:active {
+  transform: translateY(1.5px);
+  box-shadow: 0 1px 0 rgba(30, 41, 59, 0.8);
+}
+
+.dock-head {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.dock-ico {
+  font-size: 13px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.dock-name {
+  font-size: 11px;
+  font-weight: 900;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1 1 auto;
+}
+
+.dock-kbd {
+  padding: 1px 4px;
+  border-radius: 5px;
+  background: var(--cream);
+  border: 1.5px solid var(--ink);
+  box-shadow: 0 1px 0 var(--ink);
+  font-family: inherit;
+  font-size: 9.5px;
+  font-weight: 900;
+  line-height: 1.1;
+  color: var(--ink);
+  flex-shrink: 0;
+}
+
+.dock-bar-track {
+  position: relative;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: #E2E8F0;
+  border: 1.5px solid rgba(30, 41, 59, 0.65);
+  overflow: hidden;
+}
+
+.dock-bar-track.is-segmented::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent calc(33.33% - 1px),
+    rgba(255, 255, 255, 0.85) calc(33.33% - 1px),
+    rgba(255, 255, 255, 0.85) calc(33.33% + 1px),
+    transparent calc(33.33% + 1px),
+    transparent calc(66.66% - 1px),
+    rgba(255, 255, 255, 0.85) calc(66.66% - 1px),
+    rgba(255, 255, 255, 0.85) calc(66.66% + 1px),
+    transparent calc(66.66% + 1px)
+  );
+}
+
+.dock-bar-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  transition: width 0.08s linear;
+}
+
+.dock-roll .dock-bar-fill {
+  background: linear-gradient(90deg, #38BDF8 0%, #0EA5E9 100%);
+}
+
+.dock-ult .dock-bar-fill {
+  background: linear-gradient(90deg, #38BDF8 0%, #A855F7 48%, #F97316 80%, #FACC15 100%);
+}
+
+.dock-skill .dock-bar-fill {
+  background: linear-gradient(90deg, #FACC15 0%, #F97316 100%);
+}
+
+.dock-skill.is-cooling .dock-bar-fill {
+  background: linear-gradient(90deg, #94A3B8 0%, #38BDF8 100%);
+}
+
+.dock-status {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dock-card.is-cooling {
+  opacity: 0.84;
+  background: rgba(241, 245, 249, 0.92);
+}
+
+.dock-roll.is-ready {
+  border-color: #0284C7;
+  background: rgba(240, 249, 255, 0.95);
+}
+
+.dock-roll.is-ready .dock-status {
+  color: #0369A1;
+}
+
+.dock-ult.is-ready {
+  border-color: #D97706;
+  background: linear-gradient(180deg, #FEF9C3 0%, #FDE047 100%);
+  box-shadow: 0 3px 0 var(--ink), 0 0 12px rgba(250, 204, 21, 0.55);
+  animation: hud-pulse 0.85s ease-in-out infinite alternate;
+}
+
+.dock-ult.is-ready .dock-status {
+  color: #92400E;
+  font-weight: 900;
+}
+
+.dock-skill.is-ready {
+  border-color: var(--ink);
+  background: linear-gradient(180deg, #FEF9C3 0%, #FDE68A 100%);
+}
+
+.dock-skill.is-ready .dock-status {
+  color: #78350F;
+  font-weight: 900;
+}
+
+@media (min-width: 1025px) and (max-width: 1260px) {
+  .action-dock {
+    flex-direction: column;
+    width: 148px;
+  }
+
+  .dock-card {
+    width: 100%;
+    padding: 5px 7px;
+  }
+
+  .build-bar {
+    left: calc(50% - 78px);
+    width: min(520px, calc(100vw - 188px));
+  }
+}
+
 /* ==================== 5. 触屏虚拟摇杆与扇形大按键 ==================== */
 .touch-controls {
   position: absolute;
@@ -2250,7 +2438,35 @@ kbd.kbd-cap {
   bottom: 6px;
   width: 56px;
   height: 56px;
+  background: linear-gradient(180deg, #E0F2FE 0%, #BAE6FD 100%);
+}
+
+.touch-btn-roll::before,
+.touch-btn-skill::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: conic-gradient(var(--ring-color, #0EA5E9) var(--ring-pct, 0%), rgba(148, 163, 184, 0.35) 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  pointer-events: none;
+}
+
+.touch-btn-roll {
+  --ring-color: #0284C7;
+}
+
+.touch-btn-roll.is-cooling {
+  opacity: 0.8;
+  --ring-color: #38BDF8;
+}
+
+.touch-btn-roll.is-ult-ready {
   background: linear-gradient(180deg, #FEF08A 0%, var(--gold) 100%);
+  --ring-color: #F97316;
+  box-shadow: 0 4px 0 var(--ink), 0 0 12px rgba(250, 204, 21, 0.7);
+  animation: hud-pulse 0.85s ease-in-out infinite alternate;
 }
 
 .touch-btn-roll .t-ico { font-size: 18px; }
@@ -2290,11 +2506,17 @@ kbd.kbd-cap {
   width: 50px;
   height: 50px;
   background: #E2E8F0;
-  opacity: 0.78;
+  opacity: 0.82;
+  --ring-color: #F59E0B;
+}
+
+.touch-btn-skill.is-cooling {
+  --ring-color: #38BDF8;
 }
 
 .touch-btn-skill.is-ready {
   background: linear-gradient(180deg, #FEF08A 0%, #FACC15 100%);
+  --ring-color: #EA580C;
   opacity: 1;
 }
 

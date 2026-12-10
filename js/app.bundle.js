@@ -40553,6 +40553,7 @@ function createInputManager(canvasEl, controlButtons = {}) {
   // 边沿触发标记
   const edges = {
     rollPressed: false,
+    ultPressed: false,
     skillPressed: false,
     buildPressed: false,
     speakPressed: false,
@@ -40686,6 +40687,8 @@ function createInputManager(canvasEl, controlButtons = {}) {
 
     if (code === 'KeyK' || code === 'ShiftLeft' || code === 'ShiftRight' || key === 'k') {
       edges.rollPressed = true;
+    } else if (code === 'KeyV' || key === 'v') {
+      edges.ultPressed = true;
     } else if (code === 'KeyC' || key === 'c') {
       edges.skillPressed = true;
     } else if (code === 'KeyE' || key === 'e') {
@@ -40832,6 +40835,7 @@ function createInputManager(canvasEl, controlButtons = {}) {
 
     if (fireEl) bindHoldButton(fireEl, 'fire');
     if (rollEl) bindEdgeButton(rollEl, () => { edges.rollPressed = true; });
+    if (map.ult) bindEdgeButton(map.ult, () => { edges.ultPressed = true; });
     if (buildEl) bindEdgeButton(buildEl, () => { edges.buildPressed = true; });
     if (speakEl) bindEdgeButton(speakEl, () => { edges.speakPressed = true; });
     if (map.skill) bindEdgeButton(map.skill, () => { edges.skillPressed = true; });
@@ -40868,6 +40872,7 @@ function createInputManager(canvasEl, controlButtons = {}) {
       virtualState.firing = patch.firing;
     }
     if (patch.rollPressed) edges.rollPressed = true;
+    if (patch.ultPressed) edges.ultPressed = true;
     if (patch.skillPressed) edges.skillPressed = true;
     if (patch.buildPressed) edges.buildPressed = true;
     if (patch.speakPressed) edges.speakPressed = true;
@@ -40914,6 +40919,7 @@ function createInputManager(canvasEl, controlButtons = {}) {
       moveY,
       firing,
       rollPressed: edges.rollPressed,
+      ultPressed: edges.ultPressed,
       skillPressed: edges.skillPressed,
       buildPressed: edges.buildPressed,
       speakPressed: edges.speakPressed,
@@ -40924,6 +40930,7 @@ function createInputManager(canvasEl, controlButtons = {}) {
 
     if (consumeEdges) {
       edges.rollPressed = false;
+      edges.ultPressed = false;
       edges.skillPressed = false;
       edges.buildPressed = false;
       edges.speakPressed = false;
@@ -41921,11 +41928,25 @@ function createGameEngine({ canvas, memory, audio, input, callbacks = {} }) {
     return rechargedCount;
   }
 
+  function addUltCharge(delta) {
+    const prev = state.ultCharge;
+    state.ultCharge = Math.min(100, Math.max(0, prev + (Number(delta) || 0)));
+    if (prev < 100 && state.ultCharge >= 100) {
+      safeSfx('combo', { volume: 0.55, rate: 1.25 });
+      spawnPopup(hero.x, hero.y - 68, '🌈 彩虹大招满能! 按[Shift/V]', '#FFC312', 1.25);
+      callbacks.onToast?.('🌈 彩虹潮汐大招已满能！按 [Shift] 或 [V] 释放清屏回血！', 'info');
+    }
+  }
+
   function onWordMasteredReward(sourceX, sourceY, isCrate = false) {
     hero.maxAmmo = getHeroMaxAmmo();
     hero.ammo = hero.maxAmmo;
     hero.reloadTimer = 0;
-    hero.skillCharge = Math.min(3, (hero.skillCharge || 0) + 1);
+    const prevSkillCharge = hero.skillCharge || 0;
+    hero.skillCharge = Math.min(3, prevSkillCharge + 1);
+    if (prevSkillCharge < 3 && hero.skillCharge >= 3 && (hero.skillCooldown || 0) <= 0) {
+      spawnPopup(hero.x, hero.y - 108, '✨ 战术技[C]就绪!', '#FACC15', 1.0);
+    }
     if (currentHeroId === 'bubble_knight' && hero.maxShield > 0) {
       hero.shield = Math.min(hero.maxShield, hero.shield + 15);
       spawnPopup(hero.x, hero.y - 92, '🛡️ +15 护盾!', '#38BDF8', 0.98);
@@ -42732,7 +42753,7 @@ function createGameEngine({ canvas, memory, audio, input, callbacks = {} }) {
 
     state.combo += 1;
     state.maxCombo = Math.max(state.maxCombo, state.combo);
-    state.ultCharge = Math.min(100, state.ultCharge + 28);
+    addUltCharge(28);
     state.wordsLearnedCount += 1;
     state.dayWordsCorrect += 1;
     state.perkAnswerCounter += 1;
@@ -42874,7 +42895,7 @@ function createGameEngine({ canvas, memory, audio, input, callbacks = {} }) {
 
     state.combo += 1;
     state.maxCombo = Math.max(state.maxCombo, state.combo);
-    state.ultCharge = Math.min(100, state.ultCharge + 24);
+    addUltCharge(24);
     state.wordsLearnedCount += 1;
     if (state.bountyWord?.en) state.recentMasteredWord = state.bountyWord.en;
     applyVampOnWord();
@@ -43984,62 +44005,68 @@ function createGameEngine({ canvas, memory, audio, input, callbacks = {} }) {
     }
   }
 
-  function triggerRollOrUlt() {
+  function triggerUlt() {
     if (!running || hero.isDead || state.phase === 'victory' || state.phase === 'defeat') return false;
+    if (state.ultCharge < 100) {
+      safeSfx('error', { volume: 0.4 });
+      spawnPopup(hero.x, hero.y - 48, `🌈 大招充能中 ${Math.round(state.ultCharge)}%`, '#94A3B8', 0.95);
+      return false;
+    }
 
-    if (state.ultCharge >= 100) {
-      state.ultCharge = 0;
-      hero.hp = Math.min(hero.maxHp, hero.hp + 15);
-      hero.invulnTimer = Math.max(hero.invulnTimer, 0.85);
-      hero.actionTimer = 0.35;
-      applySquash(hero, 0.78, 1.28);
+    state.ultCharge = 0;
+    hero.hp = Math.min(hero.maxHp, hero.hp + 15);
+    hero.invulnTimer = Math.max(hero.invulnTimer, 0.85);
+    hero.actionTimer = 0.35;
+    applySquash(hero, 0.78, 1.28);
 
-      shockwaves.push({
-        x: hero.x,
-        y: hero.y,
-        radius: 24,
-        maxRadius: 520,
-        color: 'rainbow',
-        life: 0.45,
-        maxLife: 0.45,
-      });
+    shockwaves.push({
+      x: hero.x,
+      y: hero.y,
+      radius: 24,
+      maxRadius: 520,
+      color: 'rainbow',
+      life: 0.45,
+      maxLife: 0.45,
+    });
 
-      addShake(11);
-      safeActionSfx('ult');
-      safeSfx('success', { volume: 0.85, rate: 1.1 });
-      spawnParticles(hero.x, hero.y, 32, INK_PALETTE, 120, 380, 7);
-      spawnPopup(hero.x, hero.y - 50, '🌈 彩虹潮汐! +15 HP', '#FFC312', 1.3);
+    addShake(11);
+    safeActionSfx('ult');
+    safeSfx('success', { volume: 0.85, rate: 1.1 });
+    spawnParticles(hero.x, hero.y, 32, INK_PALETTE, 120, 380, 7);
+    spawnPopup(hero.x, hero.y - 50, '🌈 彩虹潮汐! +15 HP', '#FFC312', 1.3);
 
-      if (state.phase === 'night' || state.phase === 'blitz') {
-        const snapshot = [...enemies];
-        for (const e of snapshot) {
-          const d = Math.hypot(e.x - hero.x, e.y - hero.y);
-          if (d <= 520) {
-            const dmg = e.type === 'boss' ? 160 : 120;
-            damageEnemy(e, dmg, true, { fromHero: true });
-            if (e.hp > 0 && e.type !== 'boss') {
-              const push = clampToIsland(
-                e.x + ((e.x - hero.x) / (d || 1)) * 70,
-                e.y + ((e.y - hero.y) / (d || 1)) * 70,
-                e.radius,
-              );
-              e.x = push.x;
-              e.y = push.y;
-            }
+    if (state.phase === 'night' || state.phase === 'blitz') {
+      const snapshot = [...enemies];
+      for (const e of snapshot) {
+        const d = Math.hypot(e.x - hero.x, e.y - hero.y);
+        if (d <= 520) {
+          const dmg = e.type === 'boss' ? 160 : 120;
+          damageEnemy(e, dmg, true, { fromHero: true });
+          if (e.hp > 0 && e.type !== 'boss') {
+            const push = clampToIsland(
+              e.x + ((e.x - hero.x) / (d || 1)) * 70,
+              e.y + ((e.y - hero.y) / (d || 1)) * 70,
+              e.radius,
+            );
+            e.x = push.x;
+            e.y = push.y;
           }
         }
       }
-      if (state.phase === 'day' || state.phase === 'blitz') {
-        const correct = dayTargets.find((t) => t.isCorrect && dist2(hero.x, hero.y, t.x, t.y) <= 520 * 520);
-        if (correct) damageDayTarget(correct, 999);
-      } else if (state.phase === 'night') {
-        const correctCrate = wordCrates.find((c) => c.isCorrect && dist2(hero.x, hero.y, c.x, c.y) <= 520 * 520);
-        if (correctCrate) damageWordCrate(correctCrate, 999);
-      }
-      emitStateChange(true);
-      return true;
     }
+    if (state.phase === 'day' || state.phase === 'blitz') {
+      const correct = dayTargets.find((t) => t.isCorrect && dist2(hero.x, hero.y, t.x, t.y) <= 520 * 520);
+      if (correct) damageDayTarget(correct, 999);
+    } else if (state.phase === 'night') {
+      const correctCrate = wordCrates.find((c) => c.isCorrect && dist2(hero.x, hero.y, c.x, c.y) <= 520 * 520);
+      if (correctCrate) damageWordCrate(correctCrate, 999);
+    }
+    emitStateChange(true);
+    return true;
+  }
 
+  function triggerRollOnly() {
+    if (!running || hero.isDead || state.phase === 'victory' || state.phase === 'defeat') return false;
     if (hero.rollCooldown <= 0 && hero.rollTimer <= 0) {
       const snap = input?.getSnapshot ? input.getSnapshot(false) : { moveX: 0, moveY: 0 };
       let rx = snap.moveX || 0;
@@ -44071,11 +44098,23 @@ function createGameEngine({ canvas, memory, audio, input, callbacks = {} }) {
     return false;
   }
 
+  function triggerRollOrUlt() {
+    if (!running || hero.isDead || state.phase === 'victory' || state.phase === 'defeat') return false;
+    if (state.ultCharge >= 100) {
+      return triggerUlt();
+    }
+    return triggerRollOnly();
+  }
+
   function triggerHeroTacticSkill() {
     if (!running || hero.isDead || state.phase === 'victory' || state.phase === 'defeat') return false;
     if ((hero.skillCharge || 0) < 3 || hero.skillCooldown > 0) {
       safeSfx('error', { volume: 0.45 });
-      spawnPopup(hero.x, hero.y - 48, `充能中 ${hero.skillCharge || 0}/3词`, '#94A3B8', 0.95);
+      const msg =
+        (hero.skillCooldown || 0) > 0 && (hero.skillCharge || 0) >= 3
+          ? `冷却中 ${Math.ceil(hero.skillCooldown)}s`
+          : `充能中 ${hero.skillCharge || 0}/3词`;
+      spawnPopup(hero.x, hero.y - 48, msg, '#94A3B8', 0.95);
       return false;
     }
 
@@ -44213,7 +44252,7 @@ function createGameEngine({ canvas, memory, audio, input, callbacks = {} }) {
       if (idx !== -1) enemies.splice(idx, 1);
 
       state.kills += 1;
-      state.ultCharge = Math.min(100, state.ultCharge + (e.type === 'boss' ? 40 : 10));
+      addUltCharge(e.type === 'boss' ? 40 : 10);
 
       if (currentMode === 'blitz') {
         state.blitzScore += 25 + state.combo * 5;
@@ -44672,6 +44711,7 @@ function createGameEngine({ canvas, memory, audio, input, callbacks = {} }) {
       if (snap.buildPressed) smartInteractActivePad();
     }
     if (snap.skillPressed) triggerHeroTacticSkill();
+    if (snap.ultPressed) triggerUlt();
     if (snap.rollPressed) triggerRollOrUlt();
 
     // 主角状态更新
@@ -45643,7 +45683,8 @@ function createGameEngine({ canvas, memory, audio, input, callbacks = {} }) {
     camY += (targetCamY - camY) * Math.min(1, dt * 8);
 
     hudSyncTimer += dt;
-    if (hudSyncTimer >= 0.14) {
+    const fastSync = hero.rollCooldown > 0 || hero.skillCooldown > 0 || hero.reloadTimer > 0;
+    if (hudSyncTimer >= (fastSync ? 0.065 : 0.14)) {
       hudSyncTimer = 0;
       emitStateChange(false);
     }
@@ -46243,6 +46284,26 @@ function createGameEngine({ canvas, memory, audio, input, callbacks = {} }) {
     }
 
     drawShadow(hero.x, hero.y + 18, 22, 9);
+
+    if (state.ultCharge >= 100) {
+      const pulse = 0.85 + Math.sin(worldTime * 7) * 0.15;
+      ctx.save();
+      ctx.translate(hero.x, hero.y + 16);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 32 * pulse, 13 * pulse, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.88)';
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
+
+      ctx.rotate(worldTime * 1.8);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 38 * pulse, 15.5 * pulse, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 7]);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     const heroCfg = getHeroConfig();
     const hSet = assets.heroes[currentHeroId];
@@ -47678,9 +47739,10 @@ function createGameEngine({ canvas, memory, audio, input, callbacks = {} }) {
       crystal: state.crystal,
       combo: state.combo,
       maxCombo: state.maxCombo,
-      ultCharge: state.ultCharge,
+      ultCharge: Math.round(state.ultCharge),
       skillCharge: hero.skillCharge || 0,
       skillCooldown: Number((hero.skillCooldown || 0).toFixed(2)),
+      skillCooldownMax: 6.0,
       aegisTimer: Number((hero.aegisTimer || 0).toFixed(2)),
       wordsLearnedCount: state.wordsLearnedCount,
       bountyWord: state.bountyWord,
@@ -47690,7 +47752,13 @@ function createGameEngine({ canvas, memory, audio, input, callbacks = {} }) {
       heroMaxShield: hero.maxShield || 0,
       heroDead: hero.isDead,
       heroRespawn: Math.ceil(hero.respawnTimer),
-      rollCooldown: hero.rollCooldown,
+      rollCooldown: Number((hero.rollCooldown || 0).toFixed(2)),
+      rollCooldownMax: WORLD_CONFIG.heroRollCooldown,
+      rollTimer: Number((hero.rollTimer || 0).toFixed(2)),
+      rollReady: hero.rollCooldown <= 0 && hero.rollTimer <= 0,
+      rollChargePct: Math.round(
+        clamp(1 - (hero.rollCooldown || 0) / Math.max(0.01, WORLD_CONFIG.heroRollCooldown), 0, 1) * 100
+      ),
       baseHp: Math.round(base.hp),
       baseMaxHp: base.maxHp,
       enemyCount: enemies.length,
@@ -48050,6 +48118,8 @@ function createGameEngine({ canvas, memory, audio, input, callbacks = {} }) {
     demolishActivePad,
     selectPerk,
     triggerRollOrUlt,
+    triggerUlt,
+    triggerRollOnly,
     triggerHeroTacticSkill,
     setArenaTheme,
     speakCurrentWord,
@@ -48278,12 +48348,26 @@ function bootApp() {
     repairBtnLabel: document.getElementById('repair-btn-label'),
     btnPadDemolish: document.getElementById('btn-pad-demolish'),
 
-    // 触控按键区
+    // 触控按键区 & 桌面技能进度栏
+    actionDock: document.getElementById('action-dock'),
+    dockRoll: document.getElementById('dock-roll'),
+    dockRollBar: document.getElementById('dock-roll-bar'),
+    dockRollStatus: document.getElementById('dock-roll-status'),
+    dockUlt: document.getElementById('dock-ult'),
+    dockUltBar: document.getElementById('dock-ult-bar'),
+    dockUltStatus: document.getElementById('dock-ult-status'),
+    dockSkill: document.getElementById('dock-skill'),
+    dockSkillIco: document.getElementById('dock-skill-ico'),
+    dockSkillName: document.getElementById('dock-skill-name'),
+    dockSkillBar: document.getElementById('dock-skill-bar'),
+    dockSkillStatus: document.getElementById('dock-skill-status'),
+
     touchControls: document.getElementById('touch-controls'),
     touchJoystick: document.getElementById('touch-joystick'),
     joystickThumb: document.getElementById('joystick-thumb'),
     btnTouchAttack: document.getElementById('btn-touch-attack'),
     btnTouchRoll: document.getElementById('btn-touch-roll'),
+    touchRollIco: document.getElementById('touch-roll-ico'),
     touchRollPct: document.getElementById('touch-roll-pct'),
     btnTouchBuild: document.getElementById('btn-touch-build'),
     touchBuildLbl: document.getElementById('touch-build-lbl'),
@@ -48359,6 +48443,11 @@ function bootApp() {
       heroMaxShield: 0,
       skillCharge: 3,
       skillCooldown: 0,
+      skillCooldownMax: 6.0,
+      ultCharge: 0,
+      rollCooldown: 0,
+      rollCooldownMax: WORLD_CONFIG.heroRollCooldown,
+      rollTimer: 0,
       aegisTimer: 0,
       towerEnergy: 100,
       towerEnergyMax: 100,
@@ -49345,12 +49434,125 @@ function bootApp() {
   }
 
   function syncTouchControlsVisibility() {
-    if (!els.touchControls) return;
     const shouldShow =
       appState.touchManualOverride !== null ? appState.touchManualOverride : isTouchPreferred();
-    els.touchControls.classList.toggle('hidden', !shouldShow);
+    if (els.touchControls) {
+      els.touchControls.classList.toggle('hidden', !shouldShow);
+    }
+    if (els.actionDock) {
+      els.actionDock.classList.toggle('hidden', shouldShow);
+    }
     if (els.btnToggleTouch) {
       els.btnToggleTouch.classList.toggle('is-off', !shouldShow);
+    }
+  }
+
+  function syncActionDockAndTouch(hudState) {
+    const activeHeroObj = HERO_MAP.get(hudState.heroId || appState.heroId) || HERO_ROSTER[0];
+    const rollCdMax = Math.max(0.1, Number(hudState.rollCooldownMax ?? WORLD_CONFIG.heroRollCooldown ?? 1.15));
+    const rollCd = Math.max(0, Number(hudState.rollCooldown ?? 0));
+    const rollTimer = Math.max(0, Number(hudState.rollTimer ?? 0));
+    const rollPct = Math.max(0, Math.min(100, Math.round((1 - rollCd / rollCdMax) * 100)));
+    const rollReady = rollCd <= 0.05 && rollTimer <= 0.02;
+
+    const ultPct = Math.max(
+      0,
+      Math.min(100, Math.round(Number(hudState.ultCharge ?? hudState.ultPercent ?? 0)))
+    );
+    const ultReady = ultPct >= 100;
+
+    const skillCharge = Math.max(0, Math.min(3, Math.floor(Number(hudState.skillCharge ?? 0))));
+    const skillCdMax = Math.max(0.1, Number(hudState.skillCooldownMax ?? 6.0));
+    const skillCd = Math.max(0, Number(hudState.skillCooldown ?? 0));
+    const skillCooling = skillCd > 0.05;
+    const skillReady = skillCharge >= 3 && !skillCooling;
+    const skillBarPct = skillCooling
+      ? Math.max(0, Math.min(100, Math.round((1 - skillCd / skillCdMax) * 100)))
+      : Math.round((skillCharge / 3) * 100);
+
+    if (els.btnTacticSkill) {
+      els.btnTacticSkill.classList.toggle('is-ready', skillReady);
+      els.btnTacticSkill.style.setProperty('--skill-pct', `${skillBarPct}%`);
+      if (els.hudSkillIco) els.hudSkillIco.textContent = activeHeroObj.skillIcon || '🌀';
+      if (els.hudSkillTxt) {
+        els.hudSkillTxt.textContent = skillCooling
+          ? `冷却 ${Math.ceil(skillCd)}s`
+          : skillReady
+            ? `${activeHeroObj.skillName} [C]`
+            : `战术技 ${skillCharge}/3`;
+      }
+    }
+
+    if (els.dockRoll) {
+      els.dockRoll.classList.toggle('is-ready', rollReady);
+      els.dockRoll.classList.toggle('is-cooling', !rollReady);
+      if (els.dockRollBar) {
+        els.dockRollBar.style.width = `${rollTimer > 0.02 ? 100 : rollPct}%`;
+      }
+      if (els.dockRollStatus) {
+        els.dockRollStatus.textContent =
+          rollTimer > 0.02
+            ? '翻滚中!'
+            : !rollReady
+              ? `冷却 ${rollCd.toFixed(1)}s`
+              : ultReady
+                ? '就绪 · 点此单滚'
+                : '就绪 · 可按';
+      }
+    }
+
+    if (els.dockUlt) {
+      els.dockUlt.classList.toggle('is-ready', ultReady);
+      if (els.dockUltBar) els.dockUltBar.style.width = `${ultPct}%`;
+      if (els.dockUltStatus) {
+        els.dockUltStatus.textContent = ultReady ? '满能! 按Shift/V' : `${ultPct}% · 找词/杀怪`;
+      }
+    }
+
+    if (els.dockSkill) {
+      els.dockSkill.classList.toggle('is-ready', skillReady);
+      els.dockSkill.classList.toggle('is-cooling', skillCooling);
+      els.dockSkill.title = `${activeHeroObj.skillName} [C]：${activeHeroObj.skillDesc}`;
+      if (els.dockSkillIco) els.dockSkillIco.textContent = activeHeroObj.skillIcon || '🌀';
+      if (els.dockSkillName) els.dockSkillName.textContent = activeHeroObj.skillName || '干员技';
+      if (els.dockSkillBar) els.dockSkillBar.style.width = `${skillBarPct}%`;
+      if (els.dockSkillStatus) {
+        els.dockSkillStatus.textContent = skillCooling
+          ? `冷却 ${skillCd.toFixed(1)}s`
+          : skillReady
+            ? '就绪 · 按C释放'
+            : `充能 ${skillCharge}/3词`;
+      }
+    }
+
+    if (els.btnTouchRoll) {
+      els.btnTouchRoll.classList.toggle('is-ult-ready', ultReady);
+      els.btnTouchRoll.classList.toggle('is-cooling', !ultReady && !rollReady);
+      els.btnTouchRoll.style.setProperty('--ring-pct', `${ultReady ? 100 : !rollReady ? rollPct : ultPct}%`);
+      if (els.touchRollIco) els.touchRollIco.textContent = ultReady ? '🌈' : '💨';
+      if (els.touchRollPct) {
+        els.touchRollPct.textContent = ultReady
+          ? '大招!'
+          : !rollReady
+            ? `${rollCd.toFixed(1)}s`
+            : ultPct > 0
+              ? `${ultPct}%`
+              : '翻滚';
+      }
+    }
+
+    if (els.btnTouchSkill) {
+      els.btnTouchSkill.classList.toggle('is-ready', skillReady);
+      els.btnTouchSkill.classList.toggle('is-cooling', skillCooling);
+      els.btnTouchSkill.style.setProperty('--ring-pct', `${skillBarPct}%`);
+      if (els.touchSkillIco) els.touchSkillIco.textContent = activeHeroObj.skillIcon || '🌀';
+      if (els.touchSkillLbl) {
+        els.touchSkillLbl.textContent = skillCooling
+          ? `${Math.ceil(skillCd)}s`
+          : skillReady
+            ? '技能'
+            : `${skillCharge}/3`;
+      }
     }
   }
 
@@ -49526,28 +49728,7 @@ function bootApp() {
       }
     }
 
-    const activeHeroObj = HERO_MAP.get(hudState.heroId || appState.heroId) || HERO_ROSTER[0];
-    const skillCharge = Math.max(0, Math.min(3, Math.floor(Number(hudState.skillCharge ?? 0))));
-    const skillCd = Number(hudState.skillCooldown ?? 0);
-    const skillReady = skillCharge >= 3 && skillCd <= 0.05;
-    if (els.btnTacticSkill) {
-      els.btnTacticSkill.classList.toggle('is-ready', skillReady);
-      if (els.hudSkillIco) els.hudSkillIco.textContent = activeHeroObj.skillIcon || '🌀';
-      if (els.hudSkillTxt) {
-        els.hudSkillTxt.textContent = skillCd > 0.1
-          ? `冷却 ${Math.ceil(skillCd)}s`
-          : skillReady
-            ? `${activeHeroObj.skillName} [C]`
-            : `战术技 ${skillCharge}/3`;
-      }
-    }
-    if (els.btnTouchSkill) {
-      els.btnTouchSkill.classList.toggle('is-ready', skillReady);
-      if (els.touchSkillIco) els.touchSkillIco.textContent = activeHeroObj.skillIcon || '🌀';
-      if (els.touchSkillLbl) {
-        els.touchSkillLbl.textContent = skillCd > 0.1 ? `${Math.ceil(skillCd)}s` : skillReady ? '技能' : `${skillCharge}/3`;
-      }
-    }
+    syncActionDockAndTouch(hudState);
 
     // 中卡右侧：活水词库进度徽章
     if (els.hudWordProgress) {
@@ -49622,24 +49803,6 @@ function bootApp() {
     }
 
     renderPerksStrip(hudState.activePerks);
-
-    if (els.touchRollPct) {
-      const pct = Math.max(
-        0,
-        Math.min(
-          100,
-          Math.round(
-            Number(
-              hudState.rollChargePct ??
-                hudState.ultPercent ??
-                hudState.ultCharge ??
-                (hudState.rollReady === false ? 0 : 100)
-            )
-          )
-        )
-      );
-      els.touchRollPct.textContent = `${pct}%`;
-    }
 
     // 监测音频 speakCount 变化以同步按钮 .is-speaking 脉冲
     const currentSpeakCount = audio.getDebugState().speakCount || 0;
@@ -49990,6 +50153,11 @@ function bootApp() {
     appState.hudState.heroMaxShield = initHero.shield || 0;
     appState.hudState.skillCharge = 3;
     appState.hudState.skillCooldown = 0;
+    appState.hudState.skillCooldownMax = 6.0;
+    appState.hudState.ultCharge = 0;
+    appState.hudState.rollCooldown = 0;
+    appState.hudState.rollCooldownMax = WORLD_CONFIG.heroRollCooldown;
+    appState.hudState.rollTimer = 0;
     appState.hudState.aegisTimer = 0;
     appState.hudState.towerEnergy = 100;
     appState.hudState.towerEnergyMax = 100;
@@ -50000,11 +50168,7 @@ function bootApp() {
       els.hudHeroShield.classList.toggle('hidden', !initHero.shield);
       els.hudHeroShield.textContent = `🛡️${initHero.shield || 0}`;
     }
-    if (els.btnTacticSkill) {
-      els.btnTacticSkill.classList.add('is-ready');
-      if (els.hudSkillIco) els.hudSkillIco.textContent = initHero.skillIcon || '🌀';
-      if (els.hudSkillTxt) els.hudSkillTxt.textContent = `${initHero.skillName} [C]`;
-    }
+    syncActionDockAndTouch(appState.hudState);
     if (els.hudAmmoPill) {
       els.hudAmmoPill.className = 'res-pill res-ammo';
       els.hudAmmoPill.textContent = `💧 ${appState.hudState.ammo}/${appState.hudState.maxAmmo}`;
@@ -50119,6 +50283,18 @@ function bootApp() {
     els.btnSpeakWord?.addEventListener('click', triggerSpeakBounty);
     els.btnNightCrateSpeak?.addEventListener('click', triggerSpeakBounty);
     els.btnTacticSkill?.addEventListener('click', () => {
+      audio.unlock?.();
+      engine?.triggerHeroTacticSkill?.();
+    });
+    els.dockRoll?.addEventListener('click', () => {
+      audio.unlock?.();
+      engine?.triggerRollOnly?.();
+    });
+    els.dockUlt?.addEventListener('click', () => {
+      audio.unlock?.();
+      engine?.triggerUlt?.();
+    });
+    els.dockSkill?.addEventListener('click', () => {
       audio.unlock?.();
       engine?.triggerHeroTacticSkill?.();
     });
@@ -50308,6 +50484,12 @@ function bootApp() {
     },
     triggerSkill() {
       return engine?.triggerHeroTacticSkill?.() ?? false;
+    },
+    triggerUlt() {
+      return engine?.triggerUlt?.() ?? false;
+    },
+    triggerRollOnly() {
+      return engine?.triggerRollOnly?.() ?? false;
     },
     step(dt) {
       return engine?.debugStep?.(dt);

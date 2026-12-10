@@ -962,11 +962,25 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     return rechargedCount;
   }
 
+  function addUltCharge(delta) {
+    const prev = state.ultCharge;
+    state.ultCharge = Math.min(100, Math.max(0, prev + (Number(delta) || 0)));
+    if (prev < 100 && state.ultCharge >= 100) {
+      safeSfx('combo', { volume: 0.55, rate: 1.25 });
+      spawnPopup(hero.x, hero.y - 68, '🌈 彩虹大招满能! 按[Shift/V]', '#FFC312', 1.25);
+      callbacks.onToast?.('🌈 彩虹潮汐大招已满能！按 [Shift] 或 [V] 释放清屏回血！', 'info');
+    }
+  }
+
   function onWordMasteredReward(sourceX, sourceY, isCrate = false) {
     hero.maxAmmo = getHeroMaxAmmo();
     hero.ammo = hero.maxAmmo;
     hero.reloadTimer = 0;
-    hero.skillCharge = Math.min(3, (hero.skillCharge || 0) + 1);
+    const prevSkillCharge = hero.skillCharge || 0;
+    hero.skillCharge = Math.min(3, prevSkillCharge + 1);
+    if (prevSkillCharge < 3 && hero.skillCharge >= 3 && (hero.skillCooldown || 0) <= 0) {
+      spawnPopup(hero.x, hero.y - 108, '✨ 战术技[C]就绪!', '#FACC15', 1.0);
+    }
     if (currentHeroId === 'bubble_knight' && hero.maxShield > 0) {
       hero.shield = Math.min(hero.maxShield, hero.shield + 15);
       spawnPopup(hero.x, hero.y - 92, '🛡️ +15 护盾!', '#38BDF8', 0.98);
@@ -1773,7 +1787,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
 
     state.combo += 1;
     state.maxCombo = Math.max(state.maxCombo, state.combo);
-    state.ultCharge = Math.min(100, state.ultCharge + 28);
+    addUltCharge(28);
     state.wordsLearnedCount += 1;
     state.dayWordsCorrect += 1;
     state.perkAnswerCounter += 1;
@@ -1915,7 +1929,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
 
     state.combo += 1;
     state.maxCombo = Math.max(state.maxCombo, state.combo);
-    state.ultCharge = Math.min(100, state.ultCharge + 24);
+    addUltCharge(24);
     state.wordsLearnedCount += 1;
     if (state.bountyWord?.en) state.recentMasteredWord = state.bountyWord.en;
     applyVampOnWord();
@@ -3025,62 +3039,68 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     }
   }
 
-  function triggerRollOrUlt() {
+  function triggerUlt() {
     if (!running || hero.isDead || state.phase === 'victory' || state.phase === 'defeat') return false;
+    if (state.ultCharge < 100) {
+      safeSfx('error', { volume: 0.4 });
+      spawnPopup(hero.x, hero.y - 48, `🌈 大招充能中 ${Math.round(state.ultCharge)}%`, '#94A3B8', 0.95);
+      return false;
+    }
 
-    if (state.ultCharge >= 100) {
-      state.ultCharge = 0;
-      hero.hp = Math.min(hero.maxHp, hero.hp + 15);
-      hero.invulnTimer = Math.max(hero.invulnTimer, 0.85);
-      hero.actionTimer = 0.35;
-      applySquash(hero, 0.78, 1.28);
+    state.ultCharge = 0;
+    hero.hp = Math.min(hero.maxHp, hero.hp + 15);
+    hero.invulnTimer = Math.max(hero.invulnTimer, 0.85);
+    hero.actionTimer = 0.35;
+    applySquash(hero, 0.78, 1.28);
 
-      shockwaves.push({
-        x: hero.x,
-        y: hero.y,
-        radius: 24,
-        maxRadius: 520,
-        color: 'rainbow',
-        life: 0.45,
-        maxLife: 0.45,
-      });
+    shockwaves.push({
+      x: hero.x,
+      y: hero.y,
+      radius: 24,
+      maxRadius: 520,
+      color: 'rainbow',
+      life: 0.45,
+      maxLife: 0.45,
+    });
 
-      addShake(11);
-      safeActionSfx('ult');
-      safeSfx('success', { volume: 0.85, rate: 1.1 });
-      spawnParticles(hero.x, hero.y, 32, INK_PALETTE, 120, 380, 7);
-      spawnPopup(hero.x, hero.y - 50, '🌈 彩虹潮汐! +15 HP', '#FFC312', 1.3);
+    addShake(11);
+    safeActionSfx('ult');
+    safeSfx('success', { volume: 0.85, rate: 1.1 });
+    spawnParticles(hero.x, hero.y, 32, INK_PALETTE, 120, 380, 7);
+    spawnPopup(hero.x, hero.y - 50, '🌈 彩虹潮汐! +15 HP', '#FFC312', 1.3);
 
-      if (state.phase === 'night' || state.phase === 'blitz') {
-        const snapshot = [...enemies];
-        for (const e of snapshot) {
-          const d = Math.hypot(e.x - hero.x, e.y - hero.y);
-          if (d <= 520) {
-            const dmg = e.type === 'boss' ? 160 : 120;
-            damageEnemy(e, dmg, true, { fromHero: true });
-            if (e.hp > 0 && e.type !== 'boss') {
-              const push = clampToIsland(
-                e.x + ((e.x - hero.x) / (d || 1)) * 70,
-                e.y + ((e.y - hero.y) / (d || 1)) * 70,
-                e.radius,
-              );
-              e.x = push.x;
-              e.y = push.y;
-            }
+    if (state.phase === 'night' || state.phase === 'blitz') {
+      const snapshot = [...enemies];
+      for (const e of snapshot) {
+        const d = Math.hypot(e.x - hero.x, e.y - hero.y);
+        if (d <= 520) {
+          const dmg = e.type === 'boss' ? 160 : 120;
+          damageEnemy(e, dmg, true, { fromHero: true });
+          if (e.hp > 0 && e.type !== 'boss') {
+            const push = clampToIsland(
+              e.x + ((e.x - hero.x) / (d || 1)) * 70,
+              e.y + ((e.y - hero.y) / (d || 1)) * 70,
+              e.radius,
+            );
+            e.x = push.x;
+            e.y = push.y;
           }
         }
       }
-      if (state.phase === 'day' || state.phase === 'blitz') {
-        const correct = dayTargets.find((t) => t.isCorrect && dist2(hero.x, hero.y, t.x, t.y) <= 520 * 520);
-        if (correct) damageDayTarget(correct, 999);
-      } else if (state.phase === 'night') {
-        const correctCrate = wordCrates.find((c) => c.isCorrect && dist2(hero.x, hero.y, c.x, c.y) <= 520 * 520);
-        if (correctCrate) damageWordCrate(correctCrate, 999);
-      }
-      emitStateChange(true);
-      return true;
     }
+    if (state.phase === 'day' || state.phase === 'blitz') {
+      const correct = dayTargets.find((t) => t.isCorrect && dist2(hero.x, hero.y, t.x, t.y) <= 520 * 520);
+      if (correct) damageDayTarget(correct, 999);
+    } else if (state.phase === 'night') {
+      const correctCrate = wordCrates.find((c) => c.isCorrect && dist2(hero.x, hero.y, c.x, c.y) <= 520 * 520);
+      if (correctCrate) damageWordCrate(correctCrate, 999);
+    }
+    emitStateChange(true);
+    return true;
+  }
 
+  function triggerRollOnly() {
+    if (!running || hero.isDead || state.phase === 'victory' || state.phase === 'defeat') return false;
     if (hero.rollCooldown <= 0 && hero.rollTimer <= 0) {
       const snap = input?.getSnapshot ? input.getSnapshot(false) : { moveX: 0, moveY: 0 };
       let rx = snap.moveX || 0;
@@ -3112,11 +3132,23 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     return false;
   }
 
+  function triggerRollOrUlt() {
+    if (!running || hero.isDead || state.phase === 'victory' || state.phase === 'defeat') return false;
+    if (state.ultCharge >= 100) {
+      return triggerUlt();
+    }
+    return triggerRollOnly();
+  }
+
   function triggerHeroTacticSkill() {
     if (!running || hero.isDead || state.phase === 'victory' || state.phase === 'defeat') return false;
     if ((hero.skillCharge || 0) < 3 || hero.skillCooldown > 0) {
       safeSfx('error', { volume: 0.45 });
-      spawnPopup(hero.x, hero.y - 48, `充能中 ${hero.skillCharge || 0}/3词`, '#94A3B8', 0.95);
+      const msg =
+        (hero.skillCooldown || 0) > 0 && (hero.skillCharge || 0) >= 3
+          ? `冷却中 ${Math.ceil(hero.skillCooldown)}s`
+          : `充能中 ${hero.skillCharge || 0}/3词`;
+      spawnPopup(hero.x, hero.y - 48, msg, '#94A3B8', 0.95);
       return false;
     }
 
@@ -3254,7 +3286,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       if (idx !== -1) enemies.splice(idx, 1);
 
       state.kills += 1;
-      state.ultCharge = Math.min(100, state.ultCharge + (e.type === 'boss' ? 40 : 10));
+      addUltCharge(e.type === 'boss' ? 40 : 10);
 
       if (currentMode === 'blitz') {
         state.blitzScore += 25 + state.combo * 5;
@@ -3713,6 +3745,7 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       if (snap.buildPressed) smartInteractActivePad();
     }
     if (snap.skillPressed) triggerHeroTacticSkill();
+    if (snap.ultPressed) triggerUlt();
     if (snap.rollPressed) triggerRollOrUlt();
 
     // 主角状态更新
@@ -4684,7 +4717,8 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     camY += (targetCamY - camY) * Math.min(1, dt * 8);
 
     hudSyncTimer += dt;
-    if (hudSyncTimer >= 0.14) {
+    const fastSync = hero.rollCooldown > 0 || hero.skillCooldown > 0 || hero.reloadTimer > 0;
+    if (hudSyncTimer >= (fastSync ? 0.065 : 0.14)) {
       hudSyncTimer = 0;
       emitStateChange(false);
     }
@@ -5284,6 +5318,26 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     }
 
     drawShadow(hero.x, hero.y + 18, 22, 9);
+
+    if (state.ultCharge >= 100) {
+      const pulse = 0.85 + Math.sin(worldTime * 7) * 0.15;
+      ctx.save();
+      ctx.translate(hero.x, hero.y + 16);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 32 * pulse, 13 * pulse, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.88)';
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
+
+      ctx.rotate(worldTime * 1.8);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 38 * pulse, 15.5 * pulse, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 7]);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     const heroCfg = getHeroConfig();
     const hSet = assets.heroes[currentHeroId];
@@ -6719,9 +6773,10 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       crystal: state.crystal,
       combo: state.combo,
       maxCombo: state.maxCombo,
-      ultCharge: state.ultCharge,
+      ultCharge: Math.round(state.ultCharge),
       skillCharge: hero.skillCharge || 0,
       skillCooldown: Number((hero.skillCooldown || 0).toFixed(2)),
+      skillCooldownMax: 6.0,
       aegisTimer: Number((hero.aegisTimer || 0).toFixed(2)),
       wordsLearnedCount: state.wordsLearnedCount,
       bountyWord: state.bountyWord,
@@ -6731,7 +6786,13 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
       heroMaxShield: hero.maxShield || 0,
       heroDead: hero.isDead,
       heroRespawn: Math.ceil(hero.respawnTimer),
-      rollCooldown: hero.rollCooldown,
+      rollCooldown: Number((hero.rollCooldown || 0).toFixed(2)),
+      rollCooldownMax: WORLD_CONFIG.heroRollCooldown,
+      rollTimer: Number((hero.rollTimer || 0).toFixed(2)),
+      rollReady: hero.rollCooldown <= 0 && hero.rollTimer <= 0,
+      rollChargePct: Math.round(
+        clamp(1 - (hero.rollCooldown || 0) / Math.max(0.01, WORLD_CONFIG.heroRollCooldown), 0, 1) * 100
+      ),
       baseHp: Math.round(base.hp),
       baseMaxHp: base.maxHp,
       enemyCount: enemies.length,
@@ -7091,6 +7152,8 @@ export function createGameEngine({ canvas, memory, audio, input, callbacks = {} 
     demolishActivePad,
     selectPerk,
     triggerRollOrUlt,
+    triggerUlt,
+    triggerRollOnly,
     triggerHeroTacticSkill,
     setArenaTheme,
     speakCurrentWord,
